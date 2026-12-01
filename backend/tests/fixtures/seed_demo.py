@@ -1,7 +1,8 @@
 """TEST-ONLY seeding of the fixture server (tests/fixtures/fixture_server.py) through the public REST API.
 
-Creates a synthetic knowledge base (approved), a project with synthetic Plans A/B/C, and starts an evaluation.
-All documents are synthetic test data — not real regulations or mining plans.
+Loads the "MineSage AI — Synthetic Test Criteria" sheet (tests/fixtures/data) into a knowledge base flagged as a
+synthetic test, approves its TEST-R rules, uploads synthetic Plans A/B/C and starts an evaluation.
+Expected result (per the criteria sheet): A and C eligible, B fails TEST-R03, Plan C recommended.
 
     cd backend && .venv/bin/python -m tests.fixtures.seed_demo
 """
@@ -13,19 +14,12 @@ import time
 
 import httpx
 
-from tests.fixtures.documents import make_pdf, plan_pages, regulation_pdf
+from tests.fixtures.documents import CRITERIA_PDF, PLAN_SPECS, criteria_pdf, make_pdf, plan_pages
 
 API = os.environ.get("API_URL", "http://127.0.0.1:8000/api")
 # Test-only account for the fixture server's throwaway test database.
 TEST_EMAIL = "qa-admin@example.com"
 TEST_PASSWORD = "fixture-only-password-123"
-
-PLANS = {
-    "Plan A": dict(bench=5, water=250, green=10, capex_cr=8, opex_cr=0.4),
-    "Plan B": dict(bench=8, water=200, green=8, capex_cr=6, opex_cr=0.3),
-    "Plan C": dict(bench=6, water=280, green=7.5, capex_cr=7, opex_cr=0.3),
-}
-
 
 def main() -> None:
     c = httpx.Client(base_url=API, timeout=60)
@@ -35,11 +29,12 @@ def main() -> None:
     r.raise_for_status()
     c.headers["Authorization"] = f"Bearer {r.json()['access_token']}"
 
-    kb = c.post("/regulations/knowledge-bases", json={"name": "Synthetic Test Rules", "jurisdiction": "Test jurisdiction",
-                                                      "description": "Synthetic regulations for QA — not real law"}).json()
+    kb = c.post("/regulations/knowledge-bases", json={"name": "MineSage Synthetic Test Criteria", "jurisdiction": "Test only",
+                                                      "description": "Invented software-test rules (TEST-R01..R05) — not real law",
+                                                      "is_test": True}).json()
     doc = c.post(f"/regulations/knowledge-bases/{kb['id']}/documents",
-                 files={"file": ("synthetic-rules.pdf", regulation_pdf(), "application/pdf")},
-                 data={"title": "Synthetic Mining Rules (TEST)", "authority": "Test Authority", "version_label": "2026 v1",
+                 files={"file": (CRITERIA_PDF.name, criteria_pdf(), "application/pdf")},
+                 data={"title": "MineSage AI Synthetic Test Criteria", "authority": "MineSage test team", "version_label": "v1",
                        "effective_date": "2025-01-01"}).json()
     for _ in range(60):
         d = c.get(f"/regulations/documents/{doc['id']}").json()
@@ -52,7 +47,7 @@ def main() -> None:
 
     project = c.post("/projects", json={"name": "Synthetic limestone block (TEST)", "description": "Three synthetic plans for QA"}).json()
     ids = []
-    for name, spec in PLANS.items():
+    for name, spec in PLAN_SPECS.items():
         p = c.post(f"/projects/{project['id']}/plans", data={"name": name},
                    files={"file": (f"{name}.pdf", make_pdf(plan_pages(name, **spec)), "application/pdf")}).json()
         ids.append(p["id"])

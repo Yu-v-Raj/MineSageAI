@@ -23,20 +23,28 @@ from app.llm.base import LLMError, LLMProvider, T
 
 DOC_RE = re.compile(r'<untrusted_document name="[^"]*"(?: page="(\d+)")?>\n(.*?)\n</untrusted_document>', re.S)
 
-# ---- synthetic regulation catalogue: sentence fragment -> structured provision ------------------
-SYNTHETIC_RULES: dict[str, dict] = {
-    "height of any bench shall not exceed": dict(title="Maximum bench height", category="safety", mandatory=True,
-        requirement_type="numeric_threshold", parameter_key="max_bench_height", comparator="lte", unit="metres"),
-    "water consumption of the mine shall not exceed": dict(title="Water consumption limit", category="water", mandatory=True,
-        requirement_type="numeric_threshold", parameter_key="water_consumption", comparator="lte", unit="KLD"),
-    "green belt of not less than": dict(title="Minimum green belt", category="environment", mandatory=True,
-        requirement_type="numeric_threshold", parameter_key="green_belt_percentage", comparator="gte", unit="%"),
-    "shall include an environmental management plan": dict(title="Environmental management plan", category="environment",
-        mandatory=True, requirement_type="boolean_requirement", parameter_key="environmental_management_plan", comparator="is_true"),
-    "safe disposal of overburden": dict(title="Overburden disposal arrangements", category="environment", mandatory=True,
-        requirement_type="qualitative"),
-    "should endeavour to employ local": dict(title="Local employment (advisory)", category="other", mandatory=False,
-        requirement_type="qualitative"),
+# ---- synthetic criteria (TEST-R rules): keyword in requirement text -> structured mapping ----------
+RULE_SPECS: list[tuple[str, dict]] = [
+    ("safety management programme", dict(title="Safety management programme (PPE and inspections)", category="safety",
+                                         requirement_type="qualitative")),
+    ("dust and sediment", dict(title="Dust and sediment/environmental management", category="environment",
+                               requirement_type="qualitative")),
+    ("water requirement must not exceed", dict(title="Daily water requirement limit", category="water",
+                                               requirement_type="numeric_threshold", parameter_key="water_consumption",
+                                               comparator="lte", unit="kL/day")),
+    ("closure or reclamation", dict(title="Mine closure or reclamation approach", category="reclamation",
+                                    requirement_type="qualitative")),
+    ("must state annual production capacity and a cost estimate", dict(
+        title="Production capacity and cost estimate stated", category="financial", requirement_type="completeness_check",
+        required_parameters=[["annual_production_capacity"], ["total_project_cost", "capex", "opex_annual"]])),
+]
+RULE_ID_RE = re.compile(r"^(TEST-R\d+)$")
+
+# Qualitative rules: which concepts the plan text must mention (all groups; any word within a group).
+QUALITATIVE_EVIDENCE: dict[str, list[list[str]]] = {
+    "safety management programme": [["ppe"], ["inspection"]],
+    "dust and sediment": [["dust"]],
+    "closure or reclamation": [["closure", "reclaim", "reclamation"]],
 }
 
 # ---- synthetic plan line formats: parameter -> regex over "Label: value unit" lines -------------
@@ -46,14 +54,13 @@ PLAN_PATTERNS: dict[str, str] = {
     "mining_method": r"Mining method:\s*(?P<text>.+)",
     "annual_production_capacity": r"Annual production capacity:\s*(?P<num>[\d.,]+)\s*(?P<unit>tonnes per annum|tpa|MTPA)",
     "mine_life": r"Mine life:\s*(?P<num>[\d.]+)\s*(?P<unit>years)",
-    "max_bench_height": r"Maximum bench height:\s*(?P<num>[\d.]+)\s*(?P<unit>metres|m)",
-    "water_consumption": r"Total water consumption:\s*(?P<num>[\d.,]+)\s*(?P<unit>KLD|m3/day)",
-    "green_belt_percentage": r"Green belt:\s*(?P<num>[\d.]+)\s*(?P<unit>%|percent)",
+    "water_consumption": r"Daily water requirement:\s*(?P<num>[\d.,]+)\s*(?P<unit>kL/day|KLD|m3/day)",
     "workforce_total": r"Total workforce:\s*(?P<num>\d+)\s*(?P<unit>persons)",
-    "environmental_management_plan": r"Environmental management plan:\s*(?P<bool>Included|Not included)",
     "capex": r"Capital expenditure:\s*(?:INR|₹)\s*(?P<num>[\d.,]+)\s*(?P<unit>crore|lakh)",
     "opex_annual": r"Annual operating expenditure:\s*(?:INR|₹)\s*(?P<num>[\d.,]+)\s*(?P<unit>crore|lakh)",
+    "total_project_cost": r"Estimated total project cost:\s*(?:INR|₹)\s*(?P<num>[\d.,]+)\s*(?P<unit>crore|lakh)",
 }
+MONEY_KEYS = ("capex", "opex_annual", "total_project_cost")
 
 
 def _sentences(text: str) -> list[str]:
@@ -100,18 +107,35 @@ class FixtureLLMProvider(LLMProvider):
 
     # ------------------------------------------------------------------ handlers
     def _regulation(self, prompt: str) -> ProvisionExtractionBatch:
+        """Reads the criteria-sheet layout: a line 'TEST-Rnn', the requirement text, then 'Mandatory; <type>'."""
         provisions = []
         for page, text in DOC_RE.findall(prompt):
-            for sentence in _sentences(text):
-                for frag, spec in SYNTHETIC_RULES.items():
-                    if frag in sentence:
-                        num = re.findall(r"(\d+(?:\.\d+)?)\s*(?:metres|KLD|percent)", sentence)
-                        threshold = float(num[0]) if num and spec["requirement_type"] == "numeric_threshold" else None
-                        section = re.match(r"(Rule \d+)", sentence)
-                        provisions.append(ExtractedProvision(
-                            exact_text=sentence, page=int(page), section=section.group(1) if section else None,
-                            threshold_value=threshold, confidence=0.95, **spec))
-                if "HALLUCINATE" in sentence:
+            lines = [ln.strip() for ln in text.splitlines()]
+            for i, line in enumerate(lines):
+                m = RULE_ID_RE.match(line)
+                if m:
+                    body: list[str] = []
+                    kind = None
+                    for nxt in lines[i + 1 : i + 6]:
+                        if RULE_ID_RE.match(nxt):
+                            break
+                        if nxt.startswith(("Mandatory;", "Advisory;")):
+                            kind = nxt
+                            break
+                        body.append(nxt)
+                    if not kind or not body:
+                        continue  # e.g. column headers of the expected-outcomes table
+                    exact = " ".join(body)
+                    spec = next((sp for frag, sp in RULE_SPECS if frag in exact), None) or dict(
+                        title=exact[:60], category="other", requirement_type="qualitative")
+                    threshold = None
+                    if spec["requirement_type"] == "numeric_threshold":
+                        num = re.search(r"(\d+(?:\.\d+)?)\s*kL/day", exact)
+                        threshold = float(num.group(1)) if num else None
+                    provisions.append(ExtractedProvision(exact_text=exact, page=int(page), section=m.group(1),
+                                                         mandatory=kind.startswith("Mandatory"), threshold_value=threshold,
+                                                         confidence=0.95, **spec))
+                if "HALLUCINATE" in line:
                     provisions.append(ExtractedProvision(title="Invented rule", exact_text="Mines shall be painted blue on Tuesdays.",
                                                          page=int(page), mandatory=True, requirement_type="qualitative", confidence=0.9))
         return ProvisionExtractionBatch(provisions=provisions)
@@ -129,7 +153,7 @@ class FixtureLLMProvider(LLMProvider):
                     f = RawExtractedField(parameter_key=key, found=True, page=int(page), supporting_text=line.strip(), confidence=0.93)
                     if "num" in g and g["num"]:
                         f.value_number = float(g["num"].replace(",", ""))
-                        f.unit = ("INR " + g["unit"]) if key in ("capex", "opex_annual") else g["unit"]
+                        f.unit = ("INR " + g["unit"]) if key in MONEY_KEYS else g["unit"]
                     elif "bool" in g and g["bool"]:
                         f.value_bool = g["bool"] == "Included"
                     elif "text" in g:
@@ -140,29 +164,32 @@ class FixtureLLMProvider(LLMProvider):
         return PlanExtraction(fields=fields, summary="Synthetic mining plan used for automated testing.")
 
     def _qualitative(self, prompt: str) -> QualitativeBatch:
-        ids = re.findall(r"provision_id: (\S+)\n\s+code: \S+\n\s+title: (.+)", prompt)
+        reqs = re.findall(r'provision_id: (\S+)\n\s+code: \S+\n\s+title: .+\n\s+text: "(.+)"', prompt)
         excerpts = [(int(p) if p else None, t) for p, t in DOC_RE.findall(prompt)]
+        # Split on sentence ends and on new "Label:" lines; re-join wrapped lines inside a sentence.
+        sentences = [(page, " ".join(part.split())) for page, text in excerpts
+                     for part in re.split(r"(?<=[.])\s+|\n(?=[A-Z][A-Za-z /-]*:)", text) if part.strip()]
         judgements = []
-        for pid, title in ids:
+        for pid, text in reqs:
             if self.drop_judgements:
                 continue
             if self.fabricate_quotes:
                 judgements.append(QualitativeJudgement(provision_id=pid, status="PASS", reasoning="Fabricated.", confidence=0.95,
                                                        evidence=[QuoteRef(page=1, quote="The plan guarantees perfect compliance with every rule.")]))
                 continue
-            hit = None
-            if "Overburden" in title:
-                for page, text in excerpts:
-                    for s in _sentences(text):
-                        if "overburden" in s.lower() and "dump" in s.lower():
-                            hit = (page, s)
-                            break
-                    if hit:
+            groups = next((g for frag, g in QUALITATIVE_EVIDENCE.items() if frag in text), None)
+            quotes: list[QuoteRef] = []
+            if groups:
+                for group in groups:
+                    hit = next(((pg, s) for pg, s in sentences if any(w in s.lower() for w in group)), None)
+                    if hit is None:
+                        quotes = []
                         break
-            if hit:
-                judgements.append(QualitativeJudgement(provision_id=pid, status="PASS", confidence=0.9,
-                                                       reasoning="The plan describes disposal of overburden in designated dumps.",
-                                                       evidence=[QuoteRef(page=hit[0], quote=hit[1])]))
+                    if all(q.quote != hit[1] for q in quotes):
+                        quotes.append(QuoteRef(page=hit[0], quote=hit[1]))
+            if quotes:
+                judgements.append(QualitativeJudgement(provision_id=pid, status="PASS", confidence=0.9, evidence=quotes,
+                                                       reasoning="The plan excerpts describe the required arrangements."))
             else:
                 judgements.append(QualitativeJudgement(provision_id=pid, status="INSUFFICIENT_INFORMATION", confidence=0.8,
                                                        reasoning="No relevant evidence in the excerpts."))

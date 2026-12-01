@@ -43,6 +43,14 @@ class TestUnits:
         assert units.to_canonical(1, "m3/day", "volume_rate") == (1, "KLD")
         assert units.to_canonical(1, "MTPA", "mass_rate") == (1_000_000, "tpa")
 
+    def test_unit_spellings_and_bracketed_aliases(self):
+        assert units.to_canonical(80, "kilolitres/day", "volume_rate") == (80, "KLD")
+        assert units.to_canonical(95, "kilolitres/day (kL/day)", "volume_rate") == (95, "KLD")
+        assert units.to_canonical(0.5, "million tonnes/year", "mass_rate") == (500000, "tpa")
+        assert units.to_canonical(45, "personnel", "count") == (45, "count")
+        with pytest.raises(units.UnitError):
+            units.to_canonical(1, "furlongs (fl)", "length")
+
     def test_dimension_mismatch_raises(self):
         with pytest.raises(units.UnitError):
             units.to_canonical(5, "ha", "length")
@@ -61,6 +69,14 @@ class TestUnits:
             units.to_currency(1, "USD million")
         assert units.to_currency(1, "USD million", exchange_rates={"USD": 83.0}) == 83_000_000
 
+    def test_recurring_amounts(self):
+        assert units.to_currency(4.6, "INR crore/year", annual=True) == pytest.approx(4.6e7)
+        assert units.to_currency(4.6, "crore per annum", annual=True) == pytest.approx(4.6e7)
+        assert units.to_currency(1, "lakh per month", annual=True) == pytest.approx(12e5)
+        assert units.to_currency(4.6, "INR crore", annual=True) == pytest.approx(4.6e7)
+        with pytest.raises(units.UnitError):
+            units.to_currency(7.4, "INR crore/year")  # recurring unit on a one-off amount is not guessed
+
     def test_ambiguous_currency_rejected(self):
         with pytest.raises(units.UnitError):
             units.parse_currency_unit("million")
@@ -75,6 +91,17 @@ class TestEvidence:
     def test_paraphrase_rejected(self):
         src = "Rule 1. The height of any bench shall not exceed 6 metres."
         assert not verify_quote("Benches must be lower than six meters in height.", src)
+
+    def test_numbers_must_match_exactly(self):
+        src = "Water requirement\n80 kilolitres/day (kL/day)"
+        assert verify_quote("Water requirment 80 kilolitres/day (kL/day)", src)  # word typo tolerated
+        assert not verify_quote("Water requirement 90 kilolitres/day (kL/day)", src)  # figure changed
+
+    def test_garbled_rupee_symbol(self):
+        src = "Estimated total project cost\nI12.00 crore\nOPEX | I4.60 crore/year"
+        assert verify_quote("Estimated total project cost ₹12.00 crore", src)
+        assert verify_quote("Rs. 4.60 crore/year", src) and verify_quote("INR 12.00 crore", src)
+        assert not verify_quote("₹13.00 crore", src)
 
     def test_fabricated_rejected(self):
         assert not verify_quote("The plan guarantees perfect compliance with every rule.", "Lease area: 20 hectares")
@@ -118,6 +145,16 @@ class TestCompliance:
         assert applies is False
         applies, _ = evaluate_applicability(cond, profile())
         assert applies is None  # unknown -> treated as applicable by the agent
+
+    def test_completeness_groups(self):
+        from app.engines.compliance import evaluate_completeness
+
+        p = prov(requirement_type="completeness_check", required_parameters=[["annual_production_capacity"], ["total_project_cost", "capex"]])
+        full = profile(annual_production_capacity=field("annual_production_capacity", 1e5, "tpa"), capex=field("capex", 8, "INR crore", 8e7))
+        assert evaluate_completeness(p, full).status == ComplianceStatus.PASS
+        partial = profile(annual_production_capacity=field("annual_production_capacity", 1e5, "tpa"))
+        r = evaluate_completeness(p, partial)
+        assert r.status == ComplianceStatus.INSUFFICIENT_INFORMATION and "Capital expenditure" in r.reasoning
 
     def test_summary_overall_status(self):
         def r(code, status, mandatory=True):
@@ -188,6 +225,27 @@ class TestCost:
         e = evaluate_plan_cost(cost_profile("A", "A", 8, None), self.prefs)
         assert not e.complete and e.total_cost is None
         assert any("operating" in m.lower() for m in e.missing_items)
+
+    def test_stated_total_fallback(self):
+        p = cost_profile("A", "A", None, None)
+        p.fields["total_project_cost"] = field("total_project_cost", 12, "INR crore", 12e7, "INR")
+        e = evaluate_plan_cost(p, self.prefs)
+        assert e.complete and e.cost_basis == "stated_total" and e.total_cost == pytest.approx(12e7)
+        assert any("stated estimate" in n for n in e.notes)
+
+    def test_stated_total_is_default_basis_with_cross_check(self):
+        # Sample-plan pattern: stated total = capex + ONE year of opex (7.40 + 4.60 = 12.00).
+        p = cost_profile("A", "A", 7.4, 4.6)
+        p.fields["total_project_cost"] = field("total_project_cost", 12, "INR crore", 12e7, "INR")
+        e = evaluate_plan_cost(p, self.prefs)
+        assert e.cost_basis == "stated_total" and e.total_cost == pytest.approx(12e7)
+        assert e.computed_total_cost == pytest.approx(53.4e7) and any("Cross-check" in n for n in e.notes)
+
+    def test_computed_basis_preference(self):
+        p = cost_profile("A", "A", 8, 0.4)
+        p.fields["total_project_cost"] = field("total_project_cost", 15, "INR crore", 15e7, "INR")
+        e = evaluate_plan_cost(p, EvaluationPreferences(horizon_years=10, cost_basis="computed"))
+        assert e.cost_basis == "computed" and e.total_cost == pytest.approx(12e7) and any("differs" in n for n in e.notes)
 
     def test_opex_from_components(self):
         p = cost_profile("A", "A", 8, None)

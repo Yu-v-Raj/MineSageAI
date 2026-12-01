@@ -1,9 +1,9 @@
 """End-to-end tests through the REST API against PostgreSQL, with the labelled fixture LLM.
 
-Synthetic scenario from the specification:
-  Plan A — fully compliant, ₹12 crore  -> eligible
-  Plan B — fails one mandatory rule, ₹9 crore -> ineligible
-  Plan C — fully compliant, ₹10 crore  -> eligible, RECOMMENDED
+Scenario from the user-supplied "MineSage AI — Synthetic Test Criteria" sheet (tests/fixtures/data):
+  Plan A — 80 kL/day, ₹12 crore  -> eligible
+  Plan B — 95 kL/day, ₹9 crore   -> fails TEST-R03 (90 kL/day limit) -> excluded before cost ranking
+  Plan C — 75 kL/day, ₹10 crore  -> eligible, RECOMMENDED
 """
 
 from __future__ import annotations
@@ -12,16 +12,11 @@ import pytest
 
 from app.llm.base import LLMError
 from app.llm.provider import UnconfiguredProvider, set_llm_provider
-from tests.fixtures.documents import make_pdf, plan_pages, regulation_pdf
+from tests.fixtures.documents import PLAN_SPECS, criteria_pdf, make_pdf, plan_pages, regulation_pdf
 
 pytestmark = pytest.mark.integration
 
-PLAN_SPECS = {
-    # horizon 10y: total = capex + 10 × opex
-    "Plan A": dict(bench=5, water=250, green=10, capex_cr=8, opex_cr=0.4),   # 12 cr, compliant
-    "Plan B": dict(bench=8, water=200, green=8, capex_cr=6, opex_cr=0.3),    # 9 cr, bench height FAIL
-    "Plan C": dict(bench=6, water=280, green=7.5, capex_cr=7, opex_cr=0.3),  # 10 cr, compliant (boundary values)
-}
+RULES = ["TEST-R01", "TEST-R02", "TEST-R03", "TEST-R04", "TEST-R05"]
 AGENTS = {"orchestrator", "regulatory_research", "document_analysis", "compliance_scrutiny", "technical_cost_evaluation", "decision_recommendation"}
 
 
@@ -32,11 +27,13 @@ def register(client, email="admin@example.com"):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}, r.json()["user"]
 
 
-def setup_kb(client, h, extra_lines=None, approve=True):
-    kb = client.post("/api/regulations/knowledge-bases", json={"name": "Synthetic KB", "jurisdiction": "Test"}, headers=h).json()
+def setup_kb(client, h, pdf=None, approve=True, is_test=True):
+    kb = client.post("/api/regulations/knowledge-bases", json={"name": "Synthetic Test Criteria KB", "jurisdiction": "Test",
+                                                               "is_test": is_test}, headers=h).json()
     r = client.post(f"/api/regulations/knowledge-bases/{kb['id']}/documents", headers=h,
-                    files={"file": ("reg.pdf", regulation_pdf(extra_lines), "application/pdf")},
-                    data={"title": "Synthetic Mining Rules", "authority": "Test Authority", "version_label": "v1", "effective_date": "2025-01-01"})
+                    files={"file": ("MineSage_Synthetic_Test_Criteria.pdf", pdf or criteria_pdf(), "application/pdf")},
+                    data={"title": "MineSage AI Synthetic Test Criteria", "authority": "MineSage test team", "version_label": "v1",
+                          "effective_date": "2025-01-01"})
     assert r.status_code == 201, r.text
     doc = client.get(f"/api/regulations/documents/{r.json()['id']}", headers=h).json()
     assert doc["processing_status"] == "processed" and doc["extraction_status"] == "completed", doc
@@ -72,51 +69,47 @@ def plan_by_name(results, name):
 
 
 # ---------------------------------------------------------------- the reference scenario
-def test_reference_scenario_recommends_plan_c(client):
+def test_criteria_sheet_scenario_recommends_plan_c(client):
     h, _ = register(client)
     kb, doc, provs = setup_kb(client, h)
-    assert len(provs) == 6 and all(p["review_status"] == "pending" for p in provs)
+    assert sorted(p["requirement_code"] for p in provs) == RULES
+    assert all(p["review_status"] == "pending" and p["mandatory"] for p in provs)
     project, plans = setup_project(client, h)
     res = evaluate(client, h, project, kb, plans)
 
     assert res["run"]["status"] == "completed", res["run"]["error"]
-    assert plan_by_name(res, "Plan A")["eligible"] is True
-    assert plan_by_name(res, "Plan B")["eligible"] is False
-    assert plan_by_name(res, "Plan C")["eligible"] is True
+    assert res["run"]["knowledge_base_is_test"] and res["disclaimer"].startswith("SYNTHETIC TEST")
+    assert [plan_by_name(res, n)["eligible"] for n in ("Plan A", "Plan B", "Plan C")] == [True, False, True]
+
+    # Per-rule statuses match the sheet's "Expected test outcomes" table.
+    for name in ("Plan A", "Plan C"):
+        statuses = {r["requirement_code"]: r["status"] for r in res["compliance"][plan_by_name(res, name)["id"]]["results"]}
+        assert statuses == {code: "PASS" for code in RULES}, name
+    b = {r["requirement_code"]: r for r in res["compliance"][plan_by_name(res, "Plan B")["id"]]["results"]}
+    assert b["TEST-R03"]["status"] == "FAIL" and b["TEST-R03"]["method"] == "deterministic"
+    assert b["TEST-R03"]["extracted_value"]["normalized_value"] == 95 and b["TEST-R03"]["threshold"]["value"] == 90
+    assert b["TEST-R03"]["evidence"][0]["verified"] and b["TEST-R03"]["evidence"][0]["page"] == 2
+    assert b["TEST-R05"]["status"] == "PASS"
 
     rec = res["recommendation"]
     assert rec["outcome"] == "RECOMMENDED" and rec["recommended_plan_name"] == "Plan C"
     assert rec["savings"][0]["vs_plan_name"] == "Plan A" and rec["savings"][0]["amount"] == pytest.approx(2e7)
     rejected = {r["plan_name"]: r for r in rec["rejected"]}
-    assert rejected["Plan B"]["stage"] == "compliance" and "violated" in rejected["Plan B"]["reasons"][0]
-    assert "not regulatory approval" in rec["narrative"].lower()
+    assert rejected["Plan B"]["stage"] == "compliance" and "TEST-R03" in rejected["Plan B"]["reasons"][0]
 
-    # The cheaper Plan B must never reach cost ranking.
-    assert {p["plan_name"] for p in res["cost"]["plans"]} == {"Plan A", "Plan C"}
+    # Plan B is the cheapest overall but never reaches cost ranking.
     totals = {p["plan_name"]: p["total_cost"] for p in res["cost"]["plans"]}
     assert totals == {"Plan A": pytest.approx(12e7), "Plan C": pytest.approx(10e7)}
+    assert res["provisions"][b["TEST-R03"]["provision_id"]]["page_number"] == 1
 
-    # Evidence and traceability.
-    b = res["compliance"][plan_by_name(res, "Plan B")["id"]]
-    fail = next(r for r in b["results"] if r["status"] == "FAIL")
-    assert fail["method"] == "deterministic" and fail["evidence"][0]["verified"] and fail["evidence"][0]["page"] == 1
-    assert res["provisions"][fail["provision_id"]]["page_number"] == 1
-    advisory = [r for r in b["results"] if not r["mandatory"]]
-    assert advisory, "non-mandatory provision evaluated but not gating"
-
-    # Every agent executed and was recorded.
     agents = client.get(f"/api/evaluations/{res['run']['id']}/agents", headers=h).json()
-    assert AGENTS <= {a["agent_name"] for a in agents}
-    assert all(a["status"] != "failed" for a in agents)
+    assert AGENTS <= {a["agent_name"] for a in agents} and all(a["status"] != "failed" for a in agents)
     events = client.get(f"/api/evaluations/{res['run']['id']}/events/history", headers=h).json()
     assert events[0]["event_type"] == "run_started" and events[-1]["event_type"] == "run_completed"
-
-    # SSE replays the stored events and terminates for a finished run.
     with client.stream("GET", f"/api/evaluations/{res['run']['id']}/events", headers=h) as s:
         body = "".join(s.iter_text())
     assert "event: run_completed" in body and "event: end" in body
 
-    # PDF report.
     rep = client.post(f"/api/evaluations/{res['run']['id']}/report", headers=h)
     assert rep.status_code == 200
     pdf = client.get(f"/api/evaluations/{res['run']['id']}/reports/{rep.json()['id']}/download", headers=h)
@@ -126,13 +119,23 @@ def test_reference_scenario_recommends_plan_c(client):
     assert dash["completed_evaluations"] == 1 and dash["mining_plans"] == 3
 
 
+def test_stated_total_cost_only_still_ranks(client):
+    h, _ = register(client)
+    kb, *_ = setup_kb(client, h)
+    specs = {n: {**s, "capex_cr": None, "opex_cr": None} for n, s in PLAN_SPECS.items()}
+    project, plans = setup_project(client, h, specs)
+    res = evaluate(client, h, project, kb, plans)
+    assert res["recommendation"]["recommended_plan_name"] == "Plan C"
+    assert {p["cost_basis"] for p in res["cost"]["plans"]} == {"stated_total"}
+
+
 # ---------------------------------------------------------------- failure-mode scenarios
 def test_all_plans_fail_gives_no_eligible_plan(client):
     h, _ = register(client)
     kb, *_ = setup_kb(client, h)
     project, plans = setup_project(client, h, {
-        "Plan X": dict(bench=9, water=200, green=8, capex_cr=5, opex_cr=0.2),
-        "Plan Y": dict(bench=5, water=900, green=8, capex_cr=5, opex_cr=0.2),
+        "Plan X": {**PLAN_SPECS["Plan A"], "water": 120},
+        "Plan Y": {**PLAN_SPECS["Plan C"], "water": 100},
     })
     res = evaluate(client, h, project, kb, plans)
     assert res["recommendation"]["outcome"] == "NO_ELIGIBLE_PLAN"
@@ -145,11 +148,11 @@ def test_all_plans_fail_gives_no_eligible_plan(client):
 def test_missing_evidence_is_not_a_violation_but_blocks(client):
     h, _ = register(client)
     kb, *_ = setup_kb(client, h)
-    project, plans = setup_project(client, h, {"Plan Q": dict(bench=5, water=250, green=10, capex_cr=5, opex_cr=0.2, overburden=False)})
+    project, plans = setup_project(client, h, {"Plan Q": {**PLAN_SPECS["Plan C"], "closure": False}})
     res = evaluate(client, h, project, kb, plans)
     comp = res["compliance"][plan_by_name(res, "Plan Q")["id"]]
     assert comp["overall_status"] == "INCOMPLETE"
-    assert comp["mandatory_counts"]["FAIL"] == 0 and comp["mandatory_counts"]["INSUFFICIENT_INFORMATION"] >= 1
+    assert comp["mandatory_counts"]["FAIL"] == 0 and comp["mandatory_counts"]["INSUFFICIENT_INFORMATION"] == 1
     assert res["recommendation"]["outcome"] == "NO_ELIGIBLE_PLAN"
 
 
@@ -157,10 +160,11 @@ def test_missing_cost_data_reported_not_assumed_zero(client):
     h, _ = register(client)
     kb, *_ = setup_kb(client, h)
     specs = dict(PLAN_SPECS)
-    specs["Plan C"] = dict(bench=6, water=280, green=7.5, capex_cr=7, opex_cr=None)
+    specs["Plan C"] = {**PLAN_SPECS["Plan C"], "opex_cr": None, "total_cr": None}  # capex alone: TEST-R05 still met
     project, plans = setup_project(client, h, specs)
     res = evaluate(client, h, project, kb, plans)
     rec = res["recommendation"]
+    assert plan_by_name(res, "Plan C")["eligible"] is True
     assert rec["recommended_plan_name"] == "Plan A"
     assert any("Plan C" in u and "could be cheaper" in u for u in rec["uncertainties"])
     c = next(p for p in res["cost"]["plans"] if p["plan_name"] == "Plan C")
@@ -191,11 +195,12 @@ def test_no_llm_configured_fails_run_with_message(client):
 
 def test_conflicting_provisions_apply_stricter_and_flag(client):
     h, _ = register(client)
-    kb, *_ = setup_kb(client, h, extra_lines=["Rule 9. The height of any bench shall not exceed 5 metres."])
+    stricter = ("TEST-R06", "Daily water requirement must not exceed 70 kL/day for this test scenario.", "Mandatory; numeric threshold")
+    kb, *_ = setup_kb(client, h, pdf=regulation_pdf(extra_rules=[stricter]))
     project, plans = setup_project(client, h, {"Plan C": PLAN_SPECS["Plan C"]})
     res = evaluate(client, h, project, kb, plans)
     assert len(res["regulatory_context"]["conflicts"]) == 1
-    assert plan_by_name(res, "Plan C")["eligible"] is False  # 6 m violates the stricter 5 m rule
+    assert plan_by_name(res, "Plan C")["eligible"] is False  # 75 kL/day violates the stricter 70 kL/day rule
     assert any("conflict" in u.lower() for u in res["recommendation"]["uncertainties"])
 
 
@@ -211,7 +216,7 @@ def test_unapproved_knowledge_base_cannot_be_used(client):
 # ---------------------------------------------------------------- integration: KB, uploads, security
 def test_hallucinated_regulation_is_rejected_at_ingestion(client):
     h, _ = register(client)
-    _, doc, provs = setup_kb(client, h, extra_lines=["HALLUCINATE"], approve=False)
+    _, doc, provs = setup_kb(client, h, pdf=regulation_pdf(extra_lines=["HALLUCINATE"]), approve=False)
     assert all("blue" not in p["exact_text"] for p in provs)
     assert "rejected during verification" in (doc["extraction_error"] or "")
 
@@ -247,11 +252,13 @@ def test_project_isolation_and_roles(client):
 def test_editing_approved_provision_requires_reapproval_and_is_audited(client):
     h, _ = register(client)
     kb, _, provs = setup_kb(client, h)
-    bench = next(p for p in provs if p["parameter_key"] == "max_bench_height")
-    body = {k: bench[k] for k in ("title", "exact_text", "category", "mandatory", "requirement_type", "parameter_key", "comparator",
+    water = next(p for p in provs if p["requirement_code"] == "TEST-R03")
+    body = {k: water[k] for k in ("title", "exact_text", "category", "mandatory", "requirement_type", "parameter_key", "comparator",
                                   "threshold_value", "unit", "section_ref", "page_number")}
-    body["threshold_value"] = 7
-    r = client.put(f"/api/regulations/provisions/{bench['id']}", json=body, headers=h)
+    body["threshold_value"] = 85
+    r = client.put(f"/api/regulations/provisions/{water['id']}", json=body, headers=h)
     assert r.status_code == 200 and r.json()["review_status"] == "pending" and r.json()["version"] == 2
     body["unit"] = "parsecs"
-    assert client.put(f"/api/regulations/provisions/{bench['id']}", json=body, headers=h).status_code == 422
+    assert client.put(f"/api/regulations/provisions/{water['id']}", json=body, headers=h).status_code == 422
+    r05 = next(p for p in provs if p["requirement_code"] == "TEST-R05")
+    assert r05["required_parameters"][0] == ["annual_production_capacity"]

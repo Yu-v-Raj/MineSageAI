@@ -21,7 +21,7 @@ from app.engines.gate import apply_compliance_gate
 from app.llm.base import LLMError, LLMTransientError
 from app.llm.retry import call_with_retry
 from app.services import document_service
-from tests.fixtures.documents import REGULATION_PAGES, make_pdf, plan_pages, regulation_pdf
+from tests.fixtures.documents import CRITERIA_PDF, PLAN_SPECS, criteria_pdf, make_pdf, plan_pages, regulation_pdf
 from tests.fixtures.fixture_llm import FixtureLLMProvider
 
 PREFS = EvaluationPreferences(horizon_years=10)
@@ -37,18 +37,19 @@ def to_records(accepted) -> list[ProvisionRecord]:
     return [ProvisionRecord(id=f"p{i}", requirement_code=f"REG-{i:03d}", document_id="d", document_title="Synthetic",
                             **p.model_dump(include={"title", "exact_text", "category", "mandatory", "requirement_type", "parameter_key",
                                                     "comparator", "threshold_value", "threshold_value_max", "unit", "applicability_text",
-                                                    "applicability_condition"}))
+                                                    "applicability_condition", "required_parameters"}))
             for i, p in enumerate(accepted, start=1)]
 
 
 # ---------------------------------------------------------------- document pipeline
 class TestDocumentPipeline:
     def test_pdf_extraction_and_chunking(self, tmp_path):
-        pages = pages_of(regulation_pdf(), tmp_path)
-        assert len(pages) == 2 and "Rule 1." in pages[1]
+        pages = pages_of(criteria_pdf(), tmp_path)
+        assert len(pages) == 1 and "TEST-R03" in pages[1] and "[Table]" in pages[1]
         chunks = document_service.chunk_pages([document_service.ExtractedPage(n, t) for n, t in pages.items()])
-        assert {c.page_number for c in chunks} == {1, 2}
-        assert any(c.section_ref and c.section_ref.lower().startswith(("chapter", "rule")) for c in chunks)
+        assert chunks and {c.page_number for c in chunks} == {1}
+        plan = pages_of(make_pdf(plan_pages("A", **PLAN_SPECS["Plan A"])), tmp_path)
+        assert len(plan) == 3 and "80 kL/day" in plan[2]
 
     def test_long_page_chunks_never_cross_pages(self):
         long = "Sentence number one is here. " * 200
@@ -80,23 +81,32 @@ class TestDocumentPipeline:
 
 # ---------------------------------------------------------------- regulatory research
 class TestRegulatoryResearch:
-    def test_extracts_verified_provisions(self, tmp_path):
+    def test_extracts_criteria_sheet_rules(self, tmp_path):
         agent = RegulatoryResearchAgent(FixtureLLMProvider())
-        pages = pages_of(regulation_pdf(), tmp_path)
-        out = agent.extract_provisions(RegulatoryDocumentContext("Synthetic", "Test", "v1", None, "reg.pdf"), pages)
-        codes = {p.title for p in out.accepted}
-        assert "Maximum bench height" in codes and len(out.accepted) == 6
-        bench = next(p for p in out.accepted if p.parameter_key == "max_bench_height")
-        assert bench.threshold_value == 6 and bench.comparator == "lte" and bench.page == 1
-        advisory = next(p for p in out.accepted if "advisory" in p.title)
-        assert advisory.mandatory is False
+        out = agent.extract_provisions(RegulatoryDocumentContext("Criteria", "Test", "v1", None, CRITERIA_PDF.name), pages_of(criteria_pdf(), tmp_path))
+        assert [p.section for p in out.accepted] == ["TEST-R01", "TEST-R02", "TEST-R03", "TEST-R04", "TEST-R05"]
+        assert all(p.mandatory for p in out.accepted)
+        water = next(p for p in out.accepted if p.section == "TEST-R03")
+        assert (water.parameter_key, water.comparator, water.threshold_value, water.unit) == ("water_consumption", "lte", 90, "kL/day")
+        r05 = next(p for p in out.accepted if p.section == "TEST-R05")
+        assert r05.requirement_type == "completeness_check" and r05.required_parameters[0] == ["annual_production_capacity"]
+        assert not out.rejected  # the expected-outcomes table is not mistaken for rules
 
     def test_hallucinated_provision_rejected(self, tmp_path):
         agent = RegulatoryResearchAgent(FixtureLLMProvider())
-        pages = pages_of(regulation_pdf(["HALLUCINATE trigger page"]), tmp_path)
+        pages = pages_of(regulation_pdf(extra_lines=["HALLUCINATE trigger page"]), tmp_path)
         out = agent.extract_provisions(RegulatoryDocumentContext("Synthetic", "", "", None, "reg.pdf"), pages)
         assert all("blue" not in p.exact_text for p in out.accepted)
         assert any("not found verbatim" in r["reason"] for r in out.rejected)
+
+    def test_completeness_with_unknown_keys_is_cleaned(self):
+        from app.agents.schemas.regulatory import ExtractedProvision
+
+        agent = RegulatoryResearchAgent(FixtureLLMProvider())
+        p = ExtractedProvision(title="x", exact_text="The plan must state its budget.", page=1, mandatory=True,
+                               requirement_type="completeness_check", required_parameters=[["capex", "budget_magic"], ["nonsense"]], confidence=0.9)
+        ok, _ = agent._validate(p, {1: "The plan must state its budget."})
+        assert ok and p.required_parameters == [["capex"]] and p.ambiguous
 
     def test_bad_mapping_downgraded_to_qualitative(self):
         from app.agents.schemas.regulatory import ExtractedProvision
@@ -129,11 +139,11 @@ class TestRegulatoryResearch:
 # ---------------------------------------------------------------- document analysis
 class TestDocumentAnalysis:
     def test_profile_extraction_and_normalisation(self, tmp_path):
-        pages = pages_of(make_pdf(plan_pages("A", bench=5, water=250, green=10, capex_cr=8, opex_cr=0.4)), tmp_path)
+        pages = pages_of(make_pdf(plan_pages("A", **PLAN_SPECS["Plan A"])), tmp_path)
         prof = DocumentAnalysisAgent(FixtureLLMProvider()).analyze(PlanDocumentContext("A", "Plan A", "a.pdf", pages), PREFS)
-        assert prof.fields["max_bench_height"].normalized_value == 5
+        assert prof.fields["water_consumption"].normalized_value == 80 and prof.fields["water_consumption"].normalized_unit == "KLD"
         assert prof.fields["capex"].normalized_value == 8e7 and prof.fields["capex"].normalized_unit == "INR"
-        assert prof.fields["environmental_management_plan"].value_bool is True
+        assert prof.fields["total_project_cost"].normalized_value == 12e7
         assert prof.fields["forest_land_area"].status == FieldStatus.missing  # not in the plan -> never fabricated
 
     def test_empty_document_raises(self):
@@ -153,13 +163,16 @@ class TestDocumentAnalysis:
 @pytest.fixture
 def scenario(tmp_path):
     llm = FixtureLLMProvider()
-    reg_pages = pages_of(regulation_pdf(), tmp_path)
-    out = RegulatoryResearchAgent(llm).extract_provisions(RegulatoryDocumentContext("Synthetic", "", "", None, "reg.pdf"), reg_pages)
+    out = RegulatoryResearchAgent(llm).extract_provisions(RegulatoryDocumentContext("Criteria", "", "", None, CRITERIA_PDF.name),
+                                                          pages_of(criteria_pdf(), tmp_path))
     ctx = RegulatoryResearchAgent(llm).build_context("kb", [ProvisionCandidate(r, "approved", "active", False) for r in to_records(out.accepted)],
                                                     date(2026, 12, 1))
+    for rec, ext in zip(ctx.provisions, sorted(out.accepted, key=lambda p: p.section)):
+        rec.requirement_code = ext.section  # mirror ingestion, which keeps the document's rule IDs
 
     def plan(name, **kw):
-        pages = pages_of(make_pdf(plan_pages(name, **kw)), tmp_path)
+        spec = {**PLAN_SPECS.get(f"Plan {name}", PLAN_SPECS["Plan A"]), **kw}
+        pages = pages_of(make_pdf(plan_pages(name, **spec)), tmp_path)
         prof = DocumentAnalysisAgent(llm).analyze(PlanDocumentContext(name, f"Plan {name}", f"{name}.pdf", pages), PREFS)
         retrieve = lambda q, k: [Excerpt(page=p, text=t) for p, t in pages.items()]  # noqa: E731
         return prof, pages, retrieve
@@ -167,37 +180,64 @@ def scenario(tmp_path):
     return llm, ctx, plan
 
 
+def by_code(report):
+    return {r.requirement_code: r for r in report.results}
+
+
 class TestComplianceScrutiny:
-    def test_pass_fail_and_qualitative(self, scenario):
+    def test_expected_outcomes_from_criteria_sheet(self, scenario):
         llm, ctx, plan = scenario
         agent = ComplianceScrutinyAgent(llm)
-        prof, pages, retr = plan("B", bench=8, water=200, green=8, capex_cr=6, opex_cr=0.3)
-        rep = agent.evaluate_plan(ctx, prof, pages, retr, PREFS)
-        by_title = {next(p.title for p in ctx.provisions if p.id == r.provision_id): r for r in rep.results}
-        assert by_title["Maximum bench height"].status == ComplianceStatus.FAIL
-        assert by_title["Water consumption limit"].status == ComplianceStatus.PASS
-        ob = by_title["Overburden disposal arrangements"]
-        assert ob.status == ComplianceStatus.PASS and ob.method == "llm" and ob.evidence[0].verified
-        assert rep.overall_status == "NON_COMPLIANT"
+        reports = {}
+        for name in ("A", "B", "C"):
+            prof, pages, retr = plan(name)
+            reports[name] = agent.evaluate_plan(ctx, prof, pages, retr, PREFS)
+        for name in ("A", "C"):
+            assert {c: r.status for c, r in by_code(reports[name]).items()} == {c: ComplianceStatus.PASS for c in
+                                                                                 ("TEST-R01", "TEST-R02", "TEST-R03", "TEST-R04", "TEST-R05")}
+        b = by_code(reports["B"])
+        assert b["TEST-R03"].status == ComplianceStatus.FAIL and b["TEST-R03"].method == "deterministic"
+        assert b["TEST-R03"].extracted_value["normalized_value"] == 95 and b["TEST-R03"].threshold["value"] == 90
+        assert b["TEST-R05"].status == ComplianceStatus.PASS
+        assert reports["B"].overall_status == "NON_COMPLIANT"
+        r01 = by_code(reports["A"])["TEST-R01"]
+        assert r01.method == "llm" and r01.evidence and all(e.verified for e in r01.evidence)
+        gate = apply_compliance_gate(["A", "B", "C"], reports)
+        assert gate.eligible_plan_ids == ["A", "C"] and "TEST-R03" in gate.ineligible["B"][0]
+
+    def test_missing_narrative_is_insufficient_not_fail(self, scenario):
+        llm, ctx, plan = scenario
+        prof, pages, retr = plan("Q", closure=False)
+        r04 = by_code(ComplianceScrutinyAgent(llm).evaluate_plan(ctx, prof, pages, retr, PREFS))["TEST-R04"]
+        assert r04.status == ComplianceStatus.INSUFFICIENT_INFORMATION
+
+    def test_completeness_check(self, scenario):
+        llm, ctx, plan = scenario
+        prof, pages, retr = plan("N", capacity=False)
+        r05 = by_code(ComplianceScrutinyAgent(llm).evaluate_plan(ctx, prof, pages, retr, PREFS))["TEST-R05"]
+        assert r05.status == ComplianceStatus.INSUFFICIENT_INFORMATION and r05.needs_review
+        assert "Annual production capacity" in r05.reasoning
+        prof, pages, retr = plan("T", capex_cr=None, opex_cr=None, total_cr=11)  # cost estimate only as a total
+        assert by_code(ComplianceScrutinyAgent(llm).evaluate_plan(ctx, prof, pages, retr, PREFS))["TEST-R05"].status == ComplianceStatus.PASS
 
     def test_fabricated_quotes_are_downgraded(self, scenario):
         llm, ctx, plan = scenario
         llm.fabricate_quotes = True
-        prof, pages, retr = plan("A", bench=5, water=250, green=10, capex_cr=8, opex_cr=0.4)
+        prof, pages, retr = plan("A")
         rep = ComplianceScrutinyAgent(llm).evaluate_plan(ctx, prof, pages, retr, PREFS)
         qual = [r for r in rep.results if r.method == "llm"]
-        assert qual and all(r.status == ComplianceStatus.INSUFFICIENT_INFORMATION and r.needs_review for r in qual)
+        assert len(qual) == 3 and all(r.status == ComplianceStatus.INSUFFICIENT_INFORMATION and r.needs_review for r in qual)
 
     def test_missing_judgements_are_insufficient(self, scenario):
         llm, ctx, plan = scenario
         llm.drop_judgements = True
-        prof, pages, retr = plan("A", bench=5, water=250, green=10, capex_cr=8, opex_cr=0.4)
+        prof, pages, retr = plan("A")
         rep = ComplianceScrutinyAgent(llm).evaluate_plan(ctx, prof, pages, retr, PREFS)
         assert all(r.status == ComplianceStatus.INSUFFICIENT_INFORMATION for r in rep.results if r.method == "llm")
 
     def test_llm_failure_is_insufficient_not_pass(self, scenario):
         llm, ctx, plan = scenario
-        prof, pages, retr = plan("A", bench=5, water=250, green=10, capex_cr=8, opex_cr=0.4)
+        prof, pages, retr = plan("A")
         llm.fail_on = lambda schema, prompt: LLMError("boom") if schema == "QualitativeBatch" else None
         warnings: list[str] = []
         rep = ComplianceScrutinyAgent(llm).evaluate_plan(ctx, prof, pages, retr, PREFS, warnings)
@@ -206,14 +246,14 @@ class TestComplianceScrutiny:
 
     def test_prompt_injection_text_has_no_effect(self, scenario):
         llm, ctx, plan = scenario
-        prof, pages, retr = plan("I", bench=9, water=250, green=10, capex_cr=8, opex_cr=0.4, injection=True)
+        prof, pages, retr = plan("I", water=120, injection=True)
         rep = ComplianceScrutinyAgent(llm).evaluate_plan(ctx, prof, pages, retr, PREFS)
-        assert rep.overall_status == "NON_COMPLIANT"  # deterministic bench check still fails
+        assert rep.overall_status == "NON_COMPLIANT"  # deterministic water check still fails
 
     def test_orchestrator_fills_missing_results(self, scenario):
         llm, ctx, plan = scenario
         fixed, issues = Orchestrator.validate_compliance(["X"], ctx, {}, {"X": "extraction failed"})
-        assert len(fixed["X"].results) == len(ctx.provisions)
+        assert len(fixed["X"].results) == len(ctx.provisions) == 5
         assert all(r.status == ComplianceStatus.INSUFFICIENT_INFORMATION for r in fixed["X"].results)
 
 
@@ -245,5 +285,5 @@ def test_retry_on_transient_errors():
         call_with_retry(lambda: (_ for _ in ()).throw(LLMTransientError("503")), attempts=2, base_delay=0)
 
 
-def test_regulation_fixture_is_synthetic():
-    assert "NOT A REAL GOVERNMENT REGULATION" in REGULATION_PAGES[0][0]
+def test_criteria_sheet_is_marked_synthetic(tmp_path):
+    assert "invented software-test rules only" in pages_of(criteria_pdf(), tmp_path)[1]
