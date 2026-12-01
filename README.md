@@ -35,14 +35,93 @@ flowchart LR
 FastAPI · SQLAlchemy · Alembic · PostgreSQL + pgvector · LangGraph · Gemini (behind a provider abstraction) ·
 PyMuPDF / python-docx / optional Tesseract OCR · ReportLab · Next.js 16 · React 19 · Tailwind · shadcn/ui · Recharts.
 
-## Quick start
+## Run locally
+
+### Prerequisites
+
+- **Python 3.11+** (3.12 recommended)
+- **Node.js 20+** and npm
+- **PostgreSQL 16+** with the **pgvector** extension (macOS: `brew install postgresql@16 pgvector`; Ubuntu: `sudo apt install postgresql postgresql-16-pgvector`)
+- A **Gemini API key** from https://aistudio.google.com/apikey
+- Optional: **Tesseract** for scanned PDFs (`brew install tesseract` / `sudo apt install tesseract-ocr`)
+
+### 1. Clone and create the database
 
 ```bash
-docker compose up --build
+git clone <your-repo-url> MineSageAI && cd MineSageAI
 ```
 
-or run locally — see **[docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md)**. Then open http://localhost:3000; the first
-account you create becomes the administrator.
+```bash
+createdb minesage_ai
+```
+
+(For the test suite, also `createdb minesage_ai_test`.)
+
+### 2. Backend (FastAPI) — terminal 1
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"        # add ",ocr" inside the brackets if Tesseract is installed
+cp .env.example .env
+```
+
+Edit `backend/.env` and set at least:
+
+```ini
+DATABASE_URL=postgresql+psycopg://localhost:5432/minesage_ai   # add user:password@ if your Postgres needs it
+GEMINI_API_KEY=your-key-here
+```
+
+Then create the tables and start the API:
+
+```bash
+.venv/bin/alembic upgrade head
+.venv/bin/uvicorn app.main:app --reload --port 8000
+```
+
+Check http://localhost:8000/api/health → `{"status":"ok","database":true}`. API docs: http://localhost:8000/docs.
+
+### 3. Frontend (Next.js) — terminal 2
+
+```bash
+cd frontend
+npm install
+cp .env.example .env.local     # NEXT_PUBLIC_API_URL=http://localhost:8000
+npm run dev
+```
+
+Open **http://localhost:3000** and click **Create account**. The first account on a fresh database becomes the administrator.
+
+### 4. Load the guidelines and run an evaluation
+
+Load the bundled Synthetic Test Criteria sheet (TEST-R01…R05) as an approved knowledge base:
+
+```bash
+cd backend && .venv/bin/python -m scripts.load_guidelines
+```
+
+Then in the app:
+
+1. **Projects → New project**.
+2. Upload your mining plans (PDF/DOCX) on the project page and wait until each shows *Processed*.
+3. **New evaluation** → pick the project, plans and the *MineSage Synthetic Test Criteria* knowledge base → **Start**.
+4. Watch **Live agents**, then read **Compliance**, **Cost & technical** and **Recommendation**, and download the PDF report.
+
+To use your own regulations instead, go to **Regulations → New knowledge base**, upload the documents, and review and approve the extracted provisions. Only approved provisions are used.
+
+### Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `extension "vector" is not available` | Install pgvector for your PostgreSQL version, then re-run `alembic upgrade head` |
+| Gemini `404 … no longer available` | Set `GEMINI_MODEL` in `backend/.env` to a model your key lists (default `gemini-3.8-flash`) |
+| Gemini `503`/`429` | Temporary overload or quota; the app falls back through `GEMINI_FALLBACK_MODELS`, or retry later |
+| Frontend shows "Cannot reach the MineSage API" | Make sure the backend is running on port 8000 and `NEXT_PUBLIC_API_URL` matches |
+| Scanned PDF marked *OCR required* | Install Tesseract and `pip install -e ".[ocr]"`, then use *Reprocess* |
+
+Docker alternative (untested so far): `cp backend/.env.example .env`, set `GEMINI_API_KEY` and `JWT_SECRET`, then
+`docker compose up --build`. Full configuration reference: **[docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md)**.
 
 ## Repository layout
 
