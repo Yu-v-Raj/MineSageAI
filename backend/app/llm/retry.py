@@ -12,9 +12,9 @@ R = TypeVar("R")
 log = get_logger(__name__)
 
 
-def call_with_retry(fn: Callable[[], R], *, attempts: int | None = None, base_delay: float = 1.0,
+def call_with_retry(fn: Callable[[], R], *, attempts: int | None = None, base_delay: float = 3.0,
                     on_retry: Callable[[int, Exception], None] | None = None) -> R:
-    """Retry transient LLM failures with exponential backoff (1s, 2s, 4s ...). Other errors propagate immediately."""
+    """Retry transient LLM failures with exponential backoff (3s, 6s, 12s ...). Other errors propagate immediately."""
     attempts = attempts or get_settings().llm_max_attempts
     for attempt in range(1, attempts + 1):
         try:

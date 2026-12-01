@@ -16,13 +16,15 @@ _TRANSIENT_CODES = {408, 429, 500, 502, 503, 504}
 class GeminiProvider(LLMProvider):
     name = "gemini"
 
-    def __init__(self, api_key: str, model: str, embedding_model: str, embedding_dimensions: int = 768, timeout_s: int = 120):
+    def __init__(self, api_key: str, model: str, embedding_model: str, embedding_dimensions: int = 768, timeout_s: int = 120,
+                 fallback_models: list[str] | None = None):
         from google import genai
         from google.genai import types
 
         self._types = types
         self._client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=timeout_s * 1000))
         self.model = model
+        self.models = [model, *[m for m in (fallback_models or []) if m != model]]
         self.embedding_model = embedding_model
         self.embedding_dimensions = embedding_dimensions
 
@@ -44,6 +46,18 @@ class GeminiProvider(LLMProvider):
             raise
 
     def generate_structured(self, *, system: str, prompt: str, schema: type[T], temperature: float = 0.0) -> T:
+        """Try the primary model, then each fallback model when one is overloaded or rate-limited."""
+        last: LLMTransientError | None = None
+        for model in self.models:
+            try:
+                return self._generate(model, system=system, prompt=prompt, schema=schema, temperature=temperature)
+            except LLMTransientError as exc:
+                last = exc
+                log.warning("Gemini model %s unavailable (%s); trying next model", model, str(exc)[:120])
+        assert last is not None
+        raise last
+
+    def _generate(self, model: str, *, system: str, prompt: str, schema: type[T], temperature: float) -> T:
         t = self._types
         contents = prompt
         last_error: str | None = None
@@ -55,7 +69,7 @@ class GeminiProvider(LLMProvider):
                 )
             resp = self._call(
                 self._client.models.generate_content,
-                model=self.model,
+                model=model,
                 contents=contents,
                 config=t.GenerateContentConfig(
                     system_instruction=system,

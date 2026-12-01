@@ -35,7 +35,9 @@ class Settings(BaseSettings):
     # LLM
     llm_provider: str = "gemini"  # gemini | none
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.8-flash"
+    # Tried in order when the primary model is overloaded or rate-limited (503/429/timeouts).
+    gemini_fallback_models: list[str] = ["gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"]
     gemini_embedding_model: str = "gemini-embedding-001"
     embedding_dimensions: int = 768
     llm_timeout_seconds: int = 120

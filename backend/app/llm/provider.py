@@ -46,7 +46,8 @@ def get_llm_provider() -> LLMProvider:
             if s.llm_provider == "gemini" and s.gemini_api_key:
                 from app.llm.gemini import GeminiProvider
 
-                _cached = GeminiProvider(s.gemini_api_key, s.gemini_model, s.gemini_embedding_model, s.embedding_dimensions, s.llm_timeout_seconds)
+                _cached = GeminiProvider(s.gemini_api_key, s.gemini_model, s.gemini_embedding_model, s.embedding_dimensions,
+                                         s.llm_timeout_seconds, fallback_models=s.gemini_fallback_models)
             else:
                 _cached = UnconfiguredProvider("No LLM provider configured. Set GEMINI_API_KEY (and LLM_PROVIDER=gemini) in backend/.env.")
         return _cached
