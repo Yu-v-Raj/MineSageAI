@@ -64,13 +64,16 @@ Two modes.
 | Tools | LLM structured generation, `engines.evidence.verify_quote`, parameter catalogue, unit registry |
 
 `ExtractedProvision`: `title, exact_text (verbatim), section, page, category, mandatory, requirement_type
-(numeric_threshold | boolean_requirement | qualitative), parameter_key?, comparator? (lte, lt, gte, gt, eq,
-between, is_true), threshold_value?, threshold_value_max?, unit?, applicability_text?, applicability_condition?
+(numeric_threshold | boolean_requirement | completeness_check | qualitative), parameter_key?, comparator? (lte, lt,
+gte, gt, eq, between, is_true), threshold_value?, threshold_value_max?, unit?, required_parameters? (completeness
+groups, e.g. `[["annual_production_capacity"], ["total_project_cost", "capex", "opex_annual"]]`), applicability_text?, applicability_condition?
 {parameter_key, comparator, value, unit}, interpretation_notes, confidence (0–1), ambiguous (bool)`.
 
 Post-processing (deterministic): `exact_text` must be found on the cited page (else rejected and logged);
-unknown `parameter_key` or incompatible unit ⇒ converted to `qualitative` and `ambiguous = true`; every
-provision is stored with `review_status = pending`. **Nothing extracted is usable until a reviewer approves it.**
+unknown `parameter_key` or incompatible unit ⇒ converted to `qualitative` and `ambiguous = true`; unknown keys are
+dropped from completeness groups (empty ⇒ qualitative); a rule identifier printed in the document (e.g. `TEST-R03`)
+becomes the `requirement_code` when unique, otherwise `REG-001…`; provisions already reviewed from the same document
+are not re-created on re-extraction; every provision is stored with `review_status = pending`. **Nothing extracted is usable until a reviewer approves it.**
 
 **Evaluation mode** (`load_regulatory_context`) — first branch of an evaluation.
 
@@ -114,6 +117,8 @@ Per (plan, provision):
    against the plan profile. False ⇒ `NOT_APPLICABLE` with the computed justification. Unknown (value
    missing) ⇒ treat as applicable and flag `needs_review`.
 2. **Deterministic** (`numeric_threshold`, `boolean_requirement` with catalogue parameter): compare normalised
+   **Completeness** (`completeness_check`): each required group must have at least one value stated with verified
+   evidence; a missing item ⇒ `INSUFFICIENT_INFORMATION` + `needs_review` (the extractor may have missed it).
    plan value to normalised threshold. Missing/unverified value ⇒ `INSUFFICIENT_INFORMATION`.
 3. **Qualitative**: retrieve top-k plan chunks for the provision text, batch up to 8 provisions per LLM call,
    get `QualitativeJudgement { provision_id, status, reasoning, evidence: [{page, quote}], confidence }`.
@@ -137,12 +142,17 @@ mandatory INSUFFICIENT_INFORMATION; else `COMPLIANT`. Compliance percentage is s
 
 `PlanCostEvaluation`: `capex, opex_annual, breakdown {equipment, labour, maintenance, environmental, other},
 total_cost (capex + Σ discounted opex over horizon), cost_per_tonne, production_capacity, technical_metrics,
-complete (bool), missing_items [..], rank?`.
+complete (bool), missing_items [..], cost_basis (computed | stated_total), rank?`.
 
 Rules: all money is normalised to the preference currency (INR default; `crore`/`lakh`/`million` handled);
 a different currency without a user-supplied exchange rate ⇒ incomplete. Missing cost is **never** zero —
 the plan is marked incomplete and excluded from ranking with the missing items listed. Opex may be derived
-from components only if all components are present. Ties (within `cost_tie_tolerance_pct`) are broken by
+from components only if all components are present. Recurring amounts may carry a period ("₹4.60 crore/year",
+"₹40 lakh per month") and are converted to annual figures; a period on a one-off amount (capex, total) is rejected.
+The ranking basis is the `cost_basis` preference: **`stated_total` (default)** ranks on each plan's own
+`total_project_cost` and shows capex + opex × horizon as a cross-check (a >2% gap is noted — e.g. a plan whose
+total is capex + one year of opex); **`computed`** ranks on capex + opex over the horizon. Either way the other
+figure is used only when the preferred one is missing, and mixing bases among ranked plans is reported as an uncertainty. Ties (within `cost_tie_tolerance_pct`) are broken by
 the configured technical tie-breakers (default: higher production capacity, then lower water consumption).
 
 ## Agent 6 — Decision & Recommendation (`agents/decision_recommendation.py`)

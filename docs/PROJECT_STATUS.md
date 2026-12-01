@@ -1,13 +1,14 @@
 # Project status (2026-12-01)
 
-**State: feature-complete MVP, verified with synthetic data; not yet validated against the live Gemini API.**
+**State: feature-complete MVP. Verified end to end with real Gemini on the Synthetic Test Criteria sheet and the
+sample Plans A/B/C (A and C eligible, B fails TEST-R03, Plan C recommended at ₹10 cr).**
 
 ## What works
 
 - Backend: six agents on a LangGraph workflow, deterministic engines (units, compliance, gate, cost, ranking,
   conflicts), Gemini provider behind an LLM abstraction, document pipeline (PDF/DOCX, OCR when Tesseract is
   installed), hybrid retrieval (pgvector + full text), SSE event stream, PDF reports, JWT roles, audit log, migrations.
-- Tests: 61 passing — 49 unit, 12 end-to-end on PostgreSQL, including the A/B/C reference scenario (Plan C
+- Tests: 68 passing — 55 unit, 13 end-to-end on PostgreSQL, including the Synthetic Test Criteria scenario (TEST-R01…R05; Plan C
   recommended) and failure modes (all fail, missing evidence, missing cost, LLM outage, no LLM configured,
   conflicting provisions, hallucinated regulation, duplicate/invalid uploads, isolation and roles, re-approval on edit).
 - Frontend: all 10 pages, built, type-checked and linted; walked through in the browser against real backend
@@ -16,7 +17,10 @@
 
 ## Known limitations
 
-- Prompts and output schemas have not been exercised against the real Gemini model yet.
+- Only tested with synthetic documents so far. Gemini sometimes maps "must describe…" rules to yes/no checks
+  instead of qualitative ones; reviewers can change the type when approving.
+- During Gemini demand spikes the full Flash models return 503; the provider then falls back to
+  `gemini-3.5-flash-lite` (lower quality). Re-run evaluations when the main model is available if results look weak.
 - Evaluations run in a background thread inside the API process (single worker); interrupted runs are resumable.
 - The evidence viewer shows extracted page text, not the rendered PDF page.
 - DOCX files have no fixed pages; page numbers are logical (40 paragraphs per page).

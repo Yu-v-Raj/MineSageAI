@@ -72,5 +72,9 @@ docs/      design and operations documentation
 cd backend && .venv/bin/pytest
 ```
 
-Includes the reference scenario: Plan A (compliant, ₹12 cr), Plan B (fails a mandatory rule, ₹9 cr), Plan C
-(compliant, ₹10 cr) → **Plan C recommended**, Plan B never reaches cost ranking. All test data is synthetic.
+The test guidelines are the **MineSage AI Synthetic Test Criteria** sheet
+([backend/tests/fixtures/data/MineSage_Synthetic_Test_Criteria.pdf](backend/tests/fixtures/data/MineSage_Synthetic_Test_Criteria.pdf)),
+five invented rules TEST-R01…R05 (safety programme, dust/sediment management, water ≤ 90 kL/day, closure/reclamation,
+production capacity + cost estimate stated). The end-to-end tests upload that PDF and check its expected outcomes:
+Plan A (80 kL/day, ₹12 cr) and Plan C (75 kL/day, ₹10 cr) eligible; Plan B (95 kL/day, ₹9 cr) fails TEST-R03 and is
+excluded before cost ranking → **Plan C recommended**. These rules are not real regulations.

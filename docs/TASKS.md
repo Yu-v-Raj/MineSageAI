@@ -9,12 +9,13 @@
 - [x] Phase 5 — six agents, prompts, schemas, tools, LangGraph graph with parallel branches, recorder, retries, resume
 - [x] Phase 6 — deterministic compliance, applicability, conflict detection, gate, cost, ranking, recommendation
 - [x] Phase 7 — all 10 UI pages wired to real APIs; SSE live monitoring; evidence drill-down; charts; PDF reports; history comparison
-- [x] Phase 8 — 61 backend tests (unit + PostgreSQL end-to-end), frontend lint/type-check/build, browser walkthrough
+- [x] Phase 8 — 68 backend tests (unit + PostgreSQL end-to-end), frontend lint/type-check/build, browser walkthrough
 - [x] Phase 9 — README, API docs, setup guide, Docker Compose
 
 ## Pending
 
-- [ ] Run against the real Gemini API with genuine regulatory documents and tune prompts/schemas (blocked: needs a `GEMINI_API_KEY`)
+- [x] Verified with real Gemini on the Synthetic Test Criteria and sample Plans A/B/C (expected outcome reproduced)
+- [ ] Run against genuine regulatory documents and tune prompts/schemas
 - [ ] Move the evaluation runner to a job queue (e.g. RQ/Arq) for multi-worker deployments
 - [ ] Refresh tokens / SSO; login rate limiting
 - [ ] Project sharing (project members) — currently owner + admin only
@@ -24,4 +25,4 @@
 
 ## Blocked
 
-- Live LLM validation — waiting for an API key.
+- None.

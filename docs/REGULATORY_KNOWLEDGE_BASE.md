@@ -35,6 +35,18 @@ stateDiagram-v2
 | 11 | Human review | Knowledge page: approve / reject / edit; every action audited |
 | 12 | Retrieval | Only `approved` + `active` + effective provisions feed evaluations |
 
+## Requirement types
+
+| Type | Checked by | Example |
+|---|---|---|
+| `numeric_threshold` | Python, after unit normalisation | TEST-R03: daily water requirement ≤ 90 kL/day |
+| `boolean_requirement` | Python | An environmental management plan must be included |
+| `completeness_check` | Python: every group of `required_parameters` needs one stated, verified value | TEST-R05: plan states annual production capacity **and** a cost estimate (`total_project_cost` or `capex` or `opex_annual`) |
+| `qualitative` | Compliance agent, with quotes verified against the plan text | TEST-R01: safety programme incl. PPE and inspections |
+
+A knowledge base can be flagged **synthetic test** (`is_test`). Every evaluation, results screen and PDF report
+that uses it is labelled as a test, not a real regulatory determination.
+
 ## Versioning
 
 - A regulatory document may declare `supersedes_document_id`; on approval the superseded document's status

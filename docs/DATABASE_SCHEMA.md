@@ -54,7 +54,7 @@ erDiagram
 Isolation: analysts see only their own projects; admins see all.
 
 ### knowledge_bases
-`id, name (unique), description, jurisdiction, created_by → users`. A named, versioned set of regulatory
+`id, name (unique), description, jurisdiction, is_test (synthetic test KB — results and reports are labelled as tests), created_by → users`. A named, versioned set of regulatory
 documents an evaluation is run against (e.g. "State Minor Minerals Rules — 2026 consolidation").
 
 ### regulatory_documents
@@ -82,7 +82,8 @@ btree `(document_id, page_number)`.
 | title, exact_text | `exact_text` is verbatim source wording |
 | category | safety/environment/land_use/water/operations/equipment/reclamation/financial/other |
 | mandatory | bool |
-| requirement_type | numeric_threshold / boolean_requirement / qualitative |
+| requirement_type | numeric_threshold / boolean_requirement / completeness_check / qualitative |
+| required_parameters (jsonb) | completeness_check only: groups of catalogue keys, any-of within a group |
 | parameter_key, comparator, threshold_value, threshold_value_max, unit | structured check |
 | applicability_text, applicability_condition (jsonb) | |
 | section_ref, page_number, effective_date | |

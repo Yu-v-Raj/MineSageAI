@@ -61,7 +61,8 @@ Check `http://localhost:8000/api/health` and the OpenAPI UI at `http://localhost
 | `MAX_UPLOAD_MB` | 50 | Per-file limit |
 | `LLM_PROVIDER` | gemini | `gemini` or `none` |
 | `GEMINI_API_KEY` | — | Without it, ingestion and evaluations fail with an explicit message (nothing is simulated) |
-| `GEMINI_MODEL` | gemini-2.5-flash | Structured-output model |
+| `GEMINI_MODEL` | gemini-3.8-flash | Structured-output model (must be available to your key; older models such as gemini-2.5-flash return 404 for new keys) |
+| `GEMINI_FALLBACK_MODELS` | `["gemini-3.7-flash","gemini-3.5-flash","gemini-3.5-flash-lite"]` | Tried in order when the primary model is overloaded (503) or rate-limited (429) |
 | `GEMINI_EMBEDDING_MODEL` | gemini-embedding-001 | 768-dim embeddings; if they fail, retrieval falls back to keyword search |
 | `LLM_MAX_ATTEMPTS` | 3 | Retries for transient LLM errors |
 | `BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD` | — | Creates an admin on first start if there are no users |
@@ -118,8 +119,19 @@ cd backend && .venv/bin/python -m tests.fixtures.fixture_server --reset
 cd backend && .venv/bin/python -m tests.fixtures.seed_demo
 ```
 
-The seed script creates a synthetic knowledge base, a project with Plans A/B/C and one evaluation; its test login
-is defined at the top of `tests/fixtures/seed_demo.py`.
+The seed script uploads the Synthetic Test Criteria sheet (`tests/fixtures/data/MineSage_Synthetic_Test_Criteria.pdf`)
+into a knowledge base flagged as a synthetic test, approves TEST-R01…R05, uploads Plans A/B/C and runs one
+evaluation (expected: Plan C recommended, Plan B excluded on TEST-R03). Its test login is defined at the top of
+`tests/fixtures/seed_demo.py`.
+
+To load the criteria sheet into the real database as approved guidelines in one step (uses Gemini; safe to re-run):
+
+```bash
+cd backend && .venv/bin/python -m scripts.load_guidelines
+```
+
+To test with real Gemini manually instead, create a knowledge base with **Synthetic test knowledge base** ticked, upload the
+same PDF, review/approve the five rules, then upload your Plans A/B/C.
 
 ## 6. Migrations
 
