@@ -1,0 +1,10 @@
+.env
+backend/.venv/
+backend/.env
+backend/storage/
+backend/storage-test/
+**/__pycache__/
+.pytest_cache/
+.DS_Store
+backend/*.egg-info/
+.claude/launch.json
