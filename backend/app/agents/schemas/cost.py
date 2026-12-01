@@ -12,6 +12,9 @@ class PlanCostEvaluation(BaseModel):
     opex_annual: float | None = None
     opex_derived_from_components: bool = False
     total_cost: float | None = None
+    cost_basis: str | None = None  # "computed" (capex + opex over horizon) | "stated_total" (plan's own estimate)
+    stated_total_cost: float | None = None
+    computed_total_cost: float | None = None
     cost_per_tonne: float | None = None
     breakdown: dict[str, float | None] = {}
     technical_metrics: dict[str, float | str | None] = {}

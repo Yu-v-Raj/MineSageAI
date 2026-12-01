@@ -45,14 +45,35 @@ def evaluate_plan_cost(profile: PlanProfile, prefs: EvaluationPreferences) -> Pl
             notes.append("Annual opex could not be derived from components; missing: " + ", ".join(absent))
 
     factor = annuity_factor(prefs.horizon_years, prefs.discount_rate_pct)
-    total = capex + opex * factor if capex is not None and opex is not None else None
-
+    computed = capex + opex * factor if capex is not None and opex is not None else None
+    stated_total = _num(profile, "total_project_cost")
     capacity = _num(profile, "annual_production_capacity")
+    horizon_label = f"capex + annual opex over {prefs.horizon_years:g} years"
+
+    use_stated = stated_total is not None and (prefs.cost_basis == "stated_total" or computed is None)
+    if use_stated:
+        total, basis, missing = stated_total, "stated_total", []
+        years_for_unit_cost = _num(profile, "mine_life")
+        if computed is None:
+            notes.append("Total cost is the plan's own stated estimate (no complete capex/opex breakdown to cross-check).")
+        elif abs(computed - stated_total) > 0.02 * max(computed, stated_total):
+            notes.append(f"Ranked on the plan's stated estimate ({stated_total:,.0f}). Cross-check: {horizon_label} = "
+                         f"{computed:,.0f}, which differs by more than 2% — the plan's total may cover a different period.")
+    elif computed is not None:
+        total, basis = computed, "computed"
+        years_for_unit_cost = prefs.horizon_years
+        if stated_total is not None and abs(computed - stated_total) > 0.02 * max(computed, stated_total):
+            notes.append(f"Ranked on {horizon_label} ({computed:,.0f}); the plan's own stated estimate is "
+                         f"{stated_total:,.0f} (differs by more than 2%).")
+    else:
+        total, basis, years_for_unit_cost = None, None, None
+        missing.append(_missing_label(profile, "total_project_cost"))
+
     cost_per_tonne = None
-    if total is not None and capacity:
-        cost_per_tonne = total / (capacity * prefs.horizon_years)
+    if total is not None and capacity and years_for_unit_cost:
+        cost_per_tonne = total / (capacity * years_for_unit_cost)
     elif total is not None:
-        notes.append("Cost per tonne unavailable: production capacity not stated.")
+        notes.append("Cost per tonne unavailable: production capacity" + (" or mine life" if basis == "stated_total" else "") + " not stated.")
 
     water = _num(profile, "water_consumption")
     technical = {
@@ -81,6 +102,9 @@ def evaluate_plan_cost(profile: PlanProfile, prefs: EvaluationPreferences) -> Pl
         opex_annual=opex,
         opex_derived_from_components=derived,
         total_cost=total,
+        cost_basis=basis,
+        stated_total_cost=stated_total,
+        computed_total_cost=computed,
         cost_per_tonne=cost_per_tonne,
         breakdown=breakdown,
         technical_metrics=technical,

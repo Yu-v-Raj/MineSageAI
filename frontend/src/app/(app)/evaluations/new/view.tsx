@@ -36,7 +36,7 @@ function Wizard() {
   const [kbId, setKbId] = useState<string>();
   const [name, setName] = useState("");
   const [prefs, setPrefs] = useState<EvaluationPreferences>({
-    currency: "INR", horizon_years: 10, discount_rate_pct: 0, cost_tie_tolerance_pct: 2,
+    currency: "INR", horizon_years: 10, discount_rate_pct: 0, cost_tie_tolerance_pct: 2, cost_basis: "stated_total",
     tie_breakers: [{ parameter_key: "annual_production_capacity", direction: "desc" }, { parameter_key: "water_consumption", direction: "asc" }],
     exchange_rates: {},
   });
@@ -151,7 +151,7 @@ function Wizard() {
               {kbs.data?.map((k) => (
                 <button key={k.id} type="button" onClick={() => setKbId(k.id)} disabled={k.approved_provisions === 0}
                   className={cn("rounded-xl border p-4 text-left transition-colors hover:bg-muted/60 disabled:cursor-not-allowed disabled:opacity-60", kbId === k.id && "border-teal ring-2 ring-teal/25")}>
-                  <p className="font-medium">{k.name}</p>
+                  <p className="font-medium">{k.name}{k.is_test && <span className="ml-2 rounded-full bg-warn-bg px-2 py-0.5 text-[11px] text-warn">Synthetic test</span>}</p>
                   <p className="text-xs text-muted-foreground">{k.jurisdiction || "No jurisdiction"} · {k.document_count} document(s)</p>
                   <p className="mt-2 text-xs"><span className="font-mono font-semibold text-pass">{k.approved_provisions}</span> approved ·{" "}
                     <span className="font-mono text-warn">{k.pending_provisions}</span> pending review</p>
@@ -171,7 +171,16 @@ function Wizard() {
                   <SelectContent>{["INR", "USD", "EUR"].map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
                 </Select>
               </Field>
-              <Field label="Comparison horizon (years)" hint="Total cost = capex + annual opex over this period.">
+              <Field label="Cost basis for ranking" hint="The other figure is still shown as a cross-check.">
+                <Select value={prefs.cost_basis} onValueChange={(v) => setPrefs({ ...prefs, cost_basis: v as EvaluationPreferences["cost_basis"] })}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="stated_total">Plan&apos;s stated total cost</SelectItem>
+                    <SelectItem value="computed">Capex + opex over the horizon</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Comparison horizon (years)" hint="Used for capex + opex totals (cross-check, or ranking when that basis is chosen).">
                 <Input type="number" min={1} max={100} value={prefs.horizon_years} onChange={(e) => setPrefs({ ...prefs, horizon_years: Number(e.target.value) })} />
               </Field>
               <Field label="Discount rate (%)" hint="0 = undiscounted.">
@@ -201,7 +210,7 @@ function Wizard() {
                 <div><dt className="text-muted-foreground">Knowledge base</dt><dd className="font-medium">{kb?.name} ({kb?.approved_provisions} approved provisions)</dd></div>
                 <div className="sm:col-span-2"><dt className="text-muted-foreground">Mining plans ({selectedPlans.length})</dt><dd className="font-medium">{selectedPlans.map((p) => p.name).join(", ")}</dd></div>
                 <div className="sm:col-span-2"><dt className="text-muted-foreground">Cost basis</dt>
-                  <dd>{prefs.currency}, {prefs.horizon_years}-year horizon, {prefs.discount_rate_pct}% discount, ties within {prefs.cost_tie_tolerance_pct}% broken by{" "}
+                  <dd>{prefs.cost_basis === "stated_total" ? "Ranked on each plan's stated total cost" : "Ranked on capex + opex over the horizon"}; {prefs.currency}, {prefs.horizon_years}-year horizon, {prefs.discount_rate_pct}% discount, ties within {prefs.cost_tie_tolerance_pct}% broken by{" "}
                     {prefs.tie_breakers.map((t) => TIE_OPTIONS.find(([v]) => v === `${t.parameter_key}:${t.direction}`)?.[1]).join(", then ") || "nothing"}</dd></div>
               </dl>
               {system.data && !system.data.llm_configured && <ErrorState message="The server has no LLM configured; the run will fail at initialisation." />}

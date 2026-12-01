@@ -54,12 +54,16 @@ def rank_plans(evaluations: list[PlanCostEvaluation], prefs: EvaluationPreferenc
     for i, e in enumerate(complete, start=1):
         e.rank = i
     ordered = complete + [e for e in evaluations if not e.complete]
-    basis = (
-        f"Total cost = capex + annual opex × {'annuity factor' if prefs.discount_rate_pct else 'years'} over a common "
+    computed_rule = (
+        f"capex + annual opex × {'annuity factor' if prefs.discount_rate_pct else 'years'} over a common "
         f"{prefs.horizon_years:g}-year horizon"
         + (f" at {prefs.discount_rate_pct:g}% discount rate" if prefs.discount_rate_pct else " (undiscounted)")
-        + f", in {prefs.currency}."
     )
+    if prefs.cost_basis == "stated_total":
+        basis = (f"Total cost = each plan's own stated total project cost, in {prefs.currency} "
+                 f"(where a plan states none: {computed_rule}).")
+    else:
+        basis = f"Total cost = {computed_rule}, in {prefs.currency} (where no breakdown is given: the plan's stated total)."
     return CostComparison(currency=prefs.currency, horizon_years=prefs.horizon_years, discount_rate_pct=prefs.discount_rate_pct,
                           plans=ordered, ranking_basis=basis, tied_plan_ids=tied, tie_break_explanation=tie_expl)
 
@@ -105,6 +109,9 @@ def select_recommendation(
             uncertainties=uncertainties,
         )
     best = ranked[0]
+    if len({p.cost_basis for p in ranked}) > 1:
+        uncertainties.append("Ranked plans use different cost bases (some computed from capex + opex over the common "
+                             "horizon, some from the plan's own stated total). Confirm the totals are comparable.")
     savings = []
     for other in ranked[1:]:
         diff = (other.total_cost or 0) - (best.total_cost or 0)

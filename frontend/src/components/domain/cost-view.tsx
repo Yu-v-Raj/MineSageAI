@@ -19,7 +19,7 @@ export function CostView({ results }: { results: Results }) {
   const unitLabel = cur === "INR" ? "₹ crore" : cur;
 
   const chart = (cost?.plans ?? []).filter((p) => p.complete).map((p) => ({
-    name: p.plan_name, Capex: toUnit(p.capex), "Opex over horizon": toUnit(p.breakdown.opex_over_horizon), Total: toUnit(p.total_cost),
+    name: p.plan_name, "Total cost (ranked)": toUnit(p.total_cost), Capex: toUnit(p.capex),
   }));
 
   return (
@@ -44,8 +44,8 @@ export function CostView({ results }: { results: Results }) {
                       <YAxis tick={{ fontSize: 12, fill: "var(--muted-foreground)" }} label={{ value: unitLabel, angle: -90, position: "insideLeft", fontSize: 11, fill: "var(--muted-foreground)" }} />
                       <Tooltip cursor={{ fill: "var(--muted)", opacity: 0.6 }} contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 }} formatter={(v) => `${v} ${unitLabel}`} />
                       <Legend wrapperStyle={{ fontSize: 12 }} />
-                      <Bar dataKey="Capex" stackId="c" fill="var(--chart-1)" maxBarSize={88} />
-                      <Bar dataKey="Opex over horizon" stackId="c" fill="var(--chart-2)" maxBarSize={88} radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="Total cost (ranked)" fill="var(--chart-1)" maxBarSize={72} radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="Capex" fill="var(--chart-2)" maxBarSize={72} radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -55,7 +55,7 @@ export function CostView({ results }: { results: Results }) {
                   <TableRow>
                     <TableHead>Rank</TableHead><TableHead>Plan</TableHead>
                     <TableHead className="text-right">Capex</TableHead><TableHead className="text-right">Opex / yr</TableHead>
-                    <TableHead className="text-right">Total ({cost.horizon_years}y)</TableHead><TableHead className="text-right">Cost / tonne</TableHead>
+                    <TableHead className="text-right">Total cost</TableHead><TableHead className="text-right">Cost / tonne</TableHead>
                     <TableHead className="text-right">Capacity (tpa)</TableHead><TableHead className="text-right">Water (KLD)</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -67,6 +67,8 @@ export function CostView({ results }: { results: Results }) {
                         <p className="font-medium">{p.plan_name}</p>
                         {!p.complete && <p className="mt-1 flex gap-1 text-xs text-warn"><TriangleAlert className="mt-0.5 size-3 shrink-0" />Incomplete: {p.missing_items.join("; ")}</p>}
                         {cost.tied_plan_ids.includes(p.plan_id) && <Pill tone="info" className="mt-1">Cost tie</Pill>}
+                        {p.cost_basis === "stated_total" && <Pill tone="info" icon={false} className="mt-1">Plan&apos;s stated total</Pill>}
+                        {p.cost_basis === "computed" && <Pill tone="info" icon={false} className="mt-1">Capex + opex × {cost.horizon_years}y</Pill>}
                         {p.notes.map((n, i) => <p key={i} className="mt-1 text-[11px] text-muted-foreground">{n}</p>)}
                       </TableCell>
                       <TableCell className="text-right font-mono tabular-nums">{formatMoney(p.capex, cur)}</TableCell>
