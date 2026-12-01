@@ -25,6 +25,8 @@ const CMP: Record<string, string> = { lte: "≤", lt: "<", gte: "≥", gt: ">", 
 
 function ruleSummary(p: Provision) {
   if (p.requirement_type === "qualitative") return <span className="text-muted-foreground">Qualitative</span>;
+  if (p.requirement_type === "completeness_check")
+    return <span className="text-xs">Must state: <span className="font-mono">{(p.required_parameters ?? []).map((g) => g.join(" or ")).join("; ")}</span></span>;
   if (p.requirement_type === "boolean_requirement") return <span className="font-mono text-xs">{p.parameter_key} required</span>;
   return (
     <span className="font-mono text-xs">
@@ -78,6 +80,11 @@ export default function RegulationsPage() {
           {kbs.data && <KnowledgeBaseSelect kbs={kbs.data} value={kbId} onChange={setKbId} />}
           {canReview && <CreateKnowledgeBaseDialog onCreated={(k) => { kbs.reload(); setKbId(k.id); }} />}
         </>} />
+      {kb?.is_test && (
+        <p className="rounded-lg border border-warn/30 bg-warn-bg px-4 py-2 text-sm text-warn">
+          Synthetic test knowledge base: its rules are invented for testing and are not real regulations.
+        </p>
+      )}
       {!canReview && <ErrorState message="You have read-only access. Reviewer or admin role is required to upload, edit or approve provisions." />}
       {kbs.data && !kbs.data.length && <EmptyState icon={Scale} title="No knowledge bases" description="Create a knowledge base, then upload official regulatory documents." />}
 

@@ -17,7 +17,7 @@ from app.agents.schemas.plan import PlanProfile
 from app.agents.schemas.preferences import EvaluationPreferences
 from app.agents.schemas.regulatory import ProvisionRecord, RegulatoryContext
 from app.core.logging import get_logger
-from app.engines.compliance import evaluate_applicability, evaluate_deterministic, summarize
+from app.engines.compliance import evaluate_applicability, evaluate_completeness, evaluate_deterministic, summarize
 from app.engines.evidence import find_page_for_quote, verify_quote
 from app.engines.parameters import get_parameter
 from app.llm.base import LLMError, LLMProvider, wrap_document
@@ -46,6 +46,8 @@ class ComplianceScrutinyAgent:
 
     @staticmethod
     def is_deterministic(p: ProvisionRecord) -> bool:
+        if p.requirement_type == "completeness_check":
+            return bool(p.required_parameters)
         param = get_parameter(p.parameter_key)
         return param is not None and p.requirement_type in ("numeric_threshold", "boolean_requirement")
 
@@ -74,7 +76,8 @@ class ComplianceScrutinyAgent:
                 continue
             unknown = applies is None
             if self.is_deterministic(prov):
-                r = evaluate_deterministic(prov, profile, prefs.currency, prefs.exchange_rates)
+                r = (evaluate_completeness(prov, profile) if prov.requirement_type == "completeness_check"
+                     else evaluate_deterministic(prov, profile, prefs.currency, prefs.exchange_rates))
                 if unknown:
                     r.needs_review = True
                     r.reasoning += f" Applicability could not be confirmed ({note}); treated as applicable."

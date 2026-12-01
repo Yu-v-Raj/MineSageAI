@@ -20,7 +20,7 @@ export interface MiningPlan {
 export interface Page { page_number: number; text: string; ocr: boolean }
 
 export interface Parameter { key: string; label: string; dimension: string; value_type: string; category: string; canonical_unit: string }
-export interface KnowledgeBase { id: string; name: string; description: string; jurisdiction: string; created_at: string; document_count: number; approved_provisions: number; pending_provisions: number }
+export interface KnowledgeBase { id: string; name: string; description: string; jurisdiction: string; is_test: boolean; created_at: string; document_count: number; approved_provisions: number; pending_provisions: number }
 export interface RegulatoryDocument {
   id: string; knowledge_base_id: string; title: string; authority: string; document_type: string; version_label: string;
   effective_date: string | null; supersedes_document_id: string | null; status: string; file_name: string; file_size: number;
@@ -31,6 +31,7 @@ export interface ApplicabilityCondition { parameter_key: string; comparator: str
 export interface ProvisionWrite {
   title: string; exact_text: string; category: string; mandatory: boolean; requirement_type: string; parameter_key: string | null;
   comparator: string | null; threshold_value: number | null; threshold_value_max: number | null; unit: string | null;
+  required_parameters: string[][] | null;
   applicability_text: string | null; applicability_condition: ApplicabilityCondition | null; section_ref: string | null;
   page_number: number | null; effective_date: string | null; status: string; supersedes_provision_id: string | null;
   interpretation_notes: string | null; ambiguous: boolean;
@@ -42,7 +43,7 @@ export interface Provision extends ProvisionWrite {
 }
 
 export interface EvaluationPreferences {
-  currency: string; horizon_years: number; discount_rate_pct: number; cost_tie_tolerance_pct: number;
+  currency: string; horizon_years: number; discount_rate_pct: number; cost_tie_tolerance_pct: number; cost_basis: "stated_total" | "computed";
   tie_breakers: { parameter_key: string; direction: "asc" | "desc" }[]; exchange_rates: Record<string, number>; evaluation_date?: string | null; notes?: string;
 }
 export interface EvaluationCreate { project_id: string; knowledge_base_id: string; plan_ids: string[]; name: string; preferences: EvaluationPreferences }
@@ -51,7 +52,7 @@ export type RunStatus = "queued" | "running" | "completed" | "failed" | "cancell
 export interface Evaluation {
   id: string; project_id: string; knowledge_base_id: string; name: string; status: RunStatus; current_stage: string | null;
   preferences: EvaluationPreferences; outcome: string | null; error: string | null; started_at: string | null; completed_at: string | null;
-  created_at: string; project_name: string | null; knowledge_base_name: string | null; plans: RunPlan[]; recommended_plan_name: string | null;
+  created_at: string; project_name: string | null; knowledge_base_name: string | null; knowledge_base_is_test: boolean; plans: RunPlan[]; recommended_plan_name: string | null;
 }
 export type AgentStatus = "pending" | "running" | "completed" | "failed" | "awaiting_review" | "skipped";
 export interface AgentExecution {
@@ -75,7 +76,7 @@ export interface PlanCompliance {
 export interface ResultProvision {
   id: string; requirement_code: string; title: string; exact_text: string; category: string; mandatory: boolean; requirement_type: string;
   parameter_key: string | null; comparator: string | null; threshold_value: number | null; threshold_value_max: number | null; unit: string | null;
-  document_id: string; document_title: string; section_ref: string | null; page_number: number | null; version: number;
+  required_parameters: string[][] | null; document_id: string; document_title: string; section_ref: string | null; page_number: number | null; version: number;
 }
 export interface ProfileField {
   parameter_key: string; label: string; category: string | null; value_number: number | null; value_text: string | null; value_bool: boolean | null;
@@ -84,6 +85,7 @@ export interface ProfileField {
 }
 export interface CostPlan {
   plan_id: string; plan_name: string; capex: number | null; opex_annual: number | null; total_cost: number | null; cost_per_tonne: number | null;
+  cost_basis: "computed" | "stated_total" | null; stated_total_cost: number | null; computed_total_cost?: number | null;
   breakdown: Record<string, number | null>; technical_metrics: Record<string, number | string | null>; complete: boolean; missing_items: string[];
   rank: number | null; notes: string[]; opex_derived_from_components: boolean;
 }

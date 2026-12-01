@@ -88,6 +88,7 @@ class KnowledgeBaseCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str = ""
     jurisdiction: str = ""
+    is_test: bool = False
 
 
 class KnowledgeBaseOut(ORM):
@@ -95,6 +96,7 @@ class KnowledgeBaseOut(ORM):
     name: str
     description: str
     jurisdiction: str
+    is_test: bool
     created_at: datetime
     document_count: int = 0
     approved_provisions: int = 0
@@ -146,6 +148,7 @@ class ProvisionOut(ORM):
     threshold_value: float | None
     threshold_value_max: float | None
     unit: str | None
+    required_parameters: list[list[str]] | None = None
     applicability_text: str | None
     applicability_condition: dict[str, Any] | None
     section_ref: str | None
@@ -177,6 +180,7 @@ class ProvisionWrite(BaseModel):
     threshold_value: float | None = None
     threshold_value_max: float | None = None
     unit: str | None = None
+    required_parameters: list[list[str]] | None = None
     applicability_text: str | None = None
     applicability_condition: ApplicabilityCondition | None = None
     section_ref: str | None = None
@@ -220,6 +224,7 @@ class EvaluationOut(ORM):
     created_at: datetime
     project_name: str | None = None
     knowledge_base_name: str | None = None
+    knowledge_base_is_test: bool = False
     plans: list[dict[str, Any]] = []
     recommended_plan_name: str | None = None
 

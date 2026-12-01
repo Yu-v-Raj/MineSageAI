@@ -26,7 +26,7 @@ def normalize_threshold(value: float, unit: str | None, parameter_key: str, curr
     if param is None:
         raise units.UnitError(f"Unknown parameter {parameter_key!r}")
     if param.dimension == "currency":
-        return units.to_currency(value, unit or currency, currency, exchange_rates)
+        return units.to_currency(value, unit or currency, currency, exchange_rates, annual=parameter_key.endswith("_annual"))
     if param.dimension in ("percent", "count") and not unit:
         return value
     if not unit:
@@ -171,6 +171,42 @@ def evaluate_deterministic(
         reasoning=(f"Requirement: {param.label} {rule}. Plan states {f.normalized_value:g} {unit_label} "
                    f"(page {f.page}). {'Satisfied' if ok else 'Violated'} by deterministic comparison."),
     )
+
+
+def evaluate_completeness(provision: ProvisionRecord, profile: PlanProfile) -> ComplianceResult:
+    """Completeness check: each parameter group must have at least one value stated with verified evidence.
+
+    A required item that cannot be found is INSUFFICIENT_INFORMATION (flagged for review), not FAIL: the extractor
+    may have missed it, and the gate blocks the plan either way.
+    """
+    base = dict(plan_id=profile.plan_id, provision_id=provision.id, requirement_code=provision.requirement_code,
+                method="deterministic", mandatory=provision.mandatory)
+    groups = [g for g in (provision.required_parameters or []) if g]
+    if not groups:
+        return ComplianceResult(**base, status=ComplianceStatus.INSUFFICIENT_INFORMATION, needs_review=True,
+                                reasoning="The approved provision lists no required parameters; manual review required.")
+    evidence: list[EvidenceItem] = []
+    stated: list[str] = []
+    missing: list[str] = []
+    for group in groups:
+        labels = [get_parameter(k).label if get_parameter(k) else k for k in group]  # type: ignore[union-attr]
+        hit = next((f for k in group if (f := profile.field(k)) is not None and f.usable), None)
+        if hit is None:
+            missing.append(" or ".join(labels))
+            continue
+        label = get_parameter(hit.parameter_key).label  # type: ignore[union-attr]
+        value = hit.value_number if hit.value_number is not None else hit.value_bool if hit.value_bool is not None else hit.value_text
+        stated.append(f"{label}: {value} {hit.unit or ''}".strip() + f" (page {hit.page})")
+        evidence.extend(_field_evidence(profile, hit))
+    threshold = {"comparator": "completeness", "required": groups}
+    if missing:
+        return ComplianceResult(**base, status=ComplianceStatus.INSUFFICIENT_INFORMATION, needs_review=True, evidence=evidence,
+                                threshold=threshold, extracted_value={"stated": stated, "missing": missing},
+                                reasoning="Required information not found in the plan with verified evidence: " + "; ".join(missing)
+                                          + ". Verify manually; if it is genuinely absent the plan does not meet this requirement.")
+    return ComplianceResult(**base, status=ComplianceStatus.PASS, evidence=evidence, threshold=threshold,
+                            extracted_value={"stated": stated, "missing": []},
+                            reasoning="All required information is stated in the plan: " + "; ".join(stated) + ".")
 
 
 def summarize(plan_id: str, results: list[ComplianceResult]) -> PlanComplianceReport:

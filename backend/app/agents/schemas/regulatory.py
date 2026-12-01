@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 Comparator = Literal["lte", "lt", "gte", "gt", "eq", "between", "is_true"]
-RequirementType = Literal["numeric_threshold", "boolean_requirement", "qualitative"]
+RequirementType = Literal["numeric_threshold", "boolean_requirement", "completeness_check", "qualitative"]
 Category = Literal["safety", "environment", "land_use", "water", "operations", "equipment", "reclamation", "financial", "other"]
 
 
@@ -34,6 +34,10 @@ class ExtractedProvision(BaseModel):
     threshold_value: float | None = None
     threshold_value_max: float | None = None
     unit: str | None = None
+    required_parameters: list[list[str]] | None = Field(
+        default=None,
+        description="completeness_check only: groups of catalogue keys the plan must state; each inner list is satisfied "
+                    "if ANY of its keys is stated, e.g. [[\"annual_production_capacity\"], [\"total_project_cost\", \"capex\"]]")
     applicability_text: str | None = Field(default=None, description="Verbatim applicability wording, if any")
     applicability_condition: ApplicabilityCondition | None = None
     interpretation_notes: str | None = Field(default=None, description="Your notes on interpretation; never treated as law")
@@ -60,6 +64,7 @@ class ProvisionRecord(BaseModel):
     threshold_value: float | None = None
     threshold_value_max: float | None = None
     unit: str | None = None
+    required_parameters: list[list[str]] | None = None
     applicability_text: str | None = None
     applicability_condition: ApplicabilityCondition | None = None
     document_id: str

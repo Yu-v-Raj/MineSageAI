@@ -59,6 +59,8 @@ CATALOGUE: dict[str, Parameter] = {
         _P("reclamation_area", "Area to be reclaimed", "area", "number", "reclamation", "Area reclaimed at closure"),
         _P("financial_assurance", "Financial assurance / closure bond", "currency", "number", "financial", "Amount of financial assurance or performance guarantee"),
         # Costs
+        _P("total_project_cost", "Estimated total project cost", "currency", "number", "financial",
+           "Overall cost estimate as stated in the plan (used when capex/opex are not given separately)"),
         _P("capex", "Capital expenditure", "currency", "number", "financial", "Total estimated capital cost"),
         _P("opex_annual", "Annual operating expenditure", "currency", "number", "financial", "Total annual operating cost"),
         _P("equipment_cost", "Equipment cost (capital)", "currency", "number", "financial", "Capital cost of equipment"),

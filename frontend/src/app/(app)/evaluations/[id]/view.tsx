@@ -62,6 +62,13 @@ export default function EvaluationPage() {
         </>}
       />
 
+      {r.knowledge_base_is_test && (
+        <div role="status" className="rounded-lg border border-warn/30 bg-warn-bg px-4 py-3 text-sm text-warn">
+          <strong>Synthetic test evaluation.</strong> “{r.knowledge_base_name}” is a test knowledge base of invented rules — these results are
+          not a real regulatory determination.
+        </div>
+      )}
+
       <Tabs value={activeTab} onValueChange={setTab}>
         <TabsList className="mb-2 flex-wrap">
           <TabsTrigger value="live">Live agents</TabsTrigger>

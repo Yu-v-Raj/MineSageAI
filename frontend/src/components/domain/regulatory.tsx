@@ -8,6 +8,7 @@ import {
   AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -28,7 +29,7 @@ export function KnowledgeBaseSelect({ kbs, value, onChange }: { kbs: KnowledgeBa
       <SelectTrigger className="w-full sm:w-80"><SelectValue placeholder="Select a knowledge base" /></SelectTrigger>
       <SelectContent>
         {kbs.map((kb) => (
-          <SelectItem key={kb.id} value={kb.id}>{kb.name} <span className="text-muted-foreground">· {kb.approved_provisions} approved</span></SelectItem>
+          <SelectItem key={kb.id} value={kb.id}>{kb.name}{kb.is_test ? " (synthetic test)" : ""} <span className="text-muted-foreground">· {kb.approved_provisions} approved</span></SelectItem>
         ))}
       </SelectContent>
     </Select>
@@ -37,7 +38,7 @@ export function KnowledgeBaseSelect({ kbs, value, onChange }: { kbs: KnowledgeBa
 
 export function CreateKnowledgeBaseDialog({ onCreated }: { onCreated: (kb: KnowledgeBase) => void }) {
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ name: "", description: "", jurisdiction: "" });
+  const [form, setForm] = useState({ name: "", description: "", jurisdiction: "", is_test: false });
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild><Button variant="outline"><Plus /> New knowledge base</Button></DialogTrigger>
@@ -54,6 +55,10 @@ export function CreateKnowledgeBaseDialog({ onCreated }: { onCreated: (kb: Knowl
           <Field label="Name"><Input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           <Field label="Jurisdiction"><Input value={form.jurisdiction} onChange={(e) => setForm({ ...form, jurisdiction: e.target.value })} placeholder="e.g. State / national" /></Field>
           <Field label="Description"><Textarea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox className="mt-0.5" checked={form.is_test} onCheckedChange={(c) => setForm({ ...form, is_test: c === true })} />
+            <span>Synthetic test knowledge base<span className="block text-xs text-muted-foreground">Evaluations and reports against it are labelled as tests, not real regulatory determinations.</span></span>
+          </label>
           <DialogFooter><Button type="submit" disabled={!form.name.trim()}>Create</Button></DialogFooter>
         </form>
       </DialogContent>

@@ -77,6 +77,14 @@ def validate_structure(body: ProvisionWrite) -> None:
     """Structured checks must be machine-evaluable; otherwise the provision must be qualitative."""
     if body.requirement_type == "qualitative":
         return
+    if body.requirement_type == "completeness_check":
+        groups = [g for g in (body.required_parameters or []) if g]
+        unknown = sorted({k for g in groups for k in g if get_parameter(k) is None})
+        if not groups:
+            raise HTTPException(422, "completeness_check requires required_parameters, e.g. [[\"annual_production_capacity\"]]")
+        if unknown:
+            raise HTTPException(422, f"Unknown parameter keys: {', '.join(unknown)}")
+        return
     param = get_parameter(body.parameter_key)
     if param is None:
         raise HTTPException(422, f"parameter_key must be one of the catalogue keys for {body.requirement_type}")
@@ -125,7 +133,8 @@ def list_kbs(_: User = Depends(current_user), db: Session = Depends(get_db)) -> 
 def create_kb(body: KnowledgeBaseCreate, request: Request, user: User = Depends(require_reviewer), db: Session = Depends(get_db)):
     if db.execute(select(KnowledgeBase).where(KnowledgeBase.name == body.name.strip())).scalar_one_or_none():
         raise HTTPException(409, "A knowledge base with this name already exists")
-    kb = KnowledgeBase(name=body.name.strip(), description=body.description, jurisdiction=body.jurisdiction, created_by=user.id)
+    kb = KnowledgeBase(name=body.name.strip(), description=body.description, jurisdiction=body.jurisdiction, is_test=body.is_test,
+                       created_by=user.id)
     db.add(kb)
     db.flush()
     audit_service.record(db, actor_id=user.id, action="kb.create", entity_type="knowledge_base", entity_id=kb.id,
@@ -296,7 +305,7 @@ def create_provision(kb_id: uuid.UUID, body: ProvisionCreate, request: Request, 
     if d.knowledge_base_id != kb_id:
         raise HTTPException(422, "Source document must belong to this knowledge base")
     validate_structure(body)
-    code = ingestion_service._next_codes(db, kb_id, 1)[0]
+    code = ingestion_service._assign_codes(db, kb_id, [body.section_ref])[0]
     data = body.model_dump(exclude={"document_id", "applicability_condition", "status"})
     p = RegulatoryProvision(**data, document_id=d.id, knowledge_base_id=kb_id, requirement_code=code, source="manual",
                             status=RegulatoryStatus(body.status),

@@ -19,9 +19,18 @@ const NONE = "__none";
 
 const EMPTY: ProvisionWrite = {
   title: "", exact_text: "", category: "other", mandatory: true, requirement_type: "qualitative", parameter_key: null, comparator: null,
-  threshold_value: null, threshold_value_max: null, unit: null, applicability_text: null, applicability_condition: null, section_ref: null,
+  threshold_value: null, threshold_value_max: null, unit: null, required_parameters: null, applicability_text: null, applicability_condition: null, section_ref: null,
   page_number: null, effective_date: null, status: "active", supersedes_provision_id: null, interpretation_notes: null, ambiguous: false,
 };
+
+export function formatGroups(groups: string[][] | null): string {
+  return (groups ?? []).map((g) => g.join(" | ")).join("\n");
+}
+
+function parseGroups(text: string): string[][] | null {
+  const groups = text.split("\n").map((l) => l.split("|").map((k) => k.trim()).filter(Boolean)).filter((g) => g.length);
+  return groups.length ? groups : null;
+}
 
 function toWrite(p: Provision): ProvisionWrite {
   const w = { ...EMPTY };
@@ -37,6 +46,7 @@ export function ProvisionEditor({ provision, kbId, documents, parameters, allPro
   const [v, setV] = useState<ProvisionWrite>(provision ? toWrite(provision) : EMPTY);
   const [docId, setDocId] = useState<string>(documents[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
+  const [groupsText, setGroupsText] = useState(formatGroups(provision?.required_parameters ?? null));
   const set = <K extends keyof ProvisionWrite>(k: K, val: ProvisionWrite[K]) => setV((prev) => ({ ...prev, [k]: val }));
   const num = (s: string) => (s === "" ? null : Number(s));
   const params = parameters.filter((p) => (v.requirement_type === "boolean_requirement" ? p.value_type === "boolean" : p.value_type === "number"));
@@ -46,7 +56,9 @@ export function ProvisionEditor({ provision, kbId, documents, parameters, allPro
     setBusy(true);
     try {
       const body = { ...v, comparator: v.requirement_type === "boolean_requirement" ? "is_true" : v.comparator };
-      if (body.requirement_type === "qualitative") Object.assign(body, { parameter_key: null, comparator: null, threshold_value: null, threshold_value_max: null });
+      if (body.requirement_type === "qualitative" || body.requirement_type === "completeness_check")
+        Object.assign(body, { parameter_key: null, comparator: null, threshold_value: null, threshold_value_max: null });
+      if (body.requirement_type !== "completeness_check") body.required_parameters = null;
       if (provision) await api.updateProvision(provision.id, body);
       else await api.createProvision(kbId, { ...body, document_id: docId });
       toast.success(provision ? "Saved — provision returned to pending review" : "Provision created (pending review)");
@@ -60,7 +72,10 @@ export function ProvisionEditor({ provision, kbId, documents, parameters, allPro
   };
 
   return (
-    <Sheet open={open} onOpenChange={(o) => { setOpen(o); if (o) setV(provision ? toWrite(provision) : EMPTY); }}>
+    <Sheet open={open} onOpenChange={(o) => {
+      setOpen(o);
+      if (o) { setV(provision ? toWrite(provision) : EMPTY); setGroupsText(formatGroups(provision?.required_parameters ?? null)); }
+    }}>
       <SheetTrigger asChild>{trigger}</SheetTrigger>
       <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
         <SheetHeader>
@@ -106,11 +121,19 @@ export function ProvisionEditor({ provision, kbId, documents, parameters, allPro
               <SelectContent>
                 <SelectItem value="numeric_threshold">Numeric threshold (deterministic)</SelectItem>
                 <SelectItem value="boolean_requirement">Required element present (deterministic)</SelectItem>
+                <SelectItem value="completeness_check">Information must be stated (deterministic completeness check)</SelectItem>
                 <SelectItem value="qualitative">Qualitative (AI-judged, evidence required)</SelectItem>
               </SelectContent>
             </Select>
           </Field>
-          {v.requirement_type !== "qualitative" && (
+          {v.requirement_type === "completeness_check" && (
+            <Field label="Required information" hint={`One line per required item; separate alternatives with "|". Keys: ${parameters.map((p) => p.key).join(", ")}`}>
+              <Textarea rows={3} className="font-mono text-xs" value={groupsText}
+                onChange={(e) => { setGroupsText(e.target.value); set("required_parameters", parseGroups(e.target.value)); }}
+                placeholder={"annual_production_capacity\ntotal_project_cost | capex | opex_annual"} />
+            </Field>
+          )}
+          {(v.requirement_type === "numeric_threshold" || v.requirement_type === "boolean_requirement") && (
             <div className="grid gap-3 rounded-lg border bg-muted/40 p-3">
               <Field label="Parameter">
                 <Select value={v.parameter_key ?? NONE} onValueChange={(x) => set("parameter_key", x === NONE ? null : x)}>

@@ -33,7 +33,9 @@ STATUSES = ["PASS", "FAIL", "INSUFFICIENT_INFORMATION", "NOT_APPLICABLE"]
 def run_out(db: Session, run: EvaluationRun) -> EvaluationOut:
     out = EvaluationOut.model_validate(run)
     out.project_name = db.execute(select(Project.name).where(Project.id == run.project_id)).scalar_one_or_none()
-    out.knowledge_base_name = db.execute(select(KnowledgeBase.name).where(KnowledgeBase.id == run.knowledge_base_id)).scalar_one_or_none()
+    kb = db.get(KnowledgeBase, run.knowledge_base_id)
+    out.knowledge_base_name = kb.name if kb else None
+    out.knowledge_base_is_test = bool(kb and kb.is_test)
     rows = db.execute(select(EvaluationRunPlan, MiningPlan.name, MiningPlan.file_name)
                       .join(MiningPlan, EvaluationRunPlan.plan_id == MiningPlan.id)
                       .where(EvaluationRunPlan.evaluation_run_id == run.id).order_by(MiningPlan.name)).all()
@@ -68,7 +70,8 @@ def results(db: Session, run: EvaluationRun) -> dict[str, Any]:
                 "id": str(p.id), "requirement_code": p.requirement_code, "title": p.title, "exact_text": p.exact_text,
                 "category": p.category, "mandatory": p.mandatory, "requirement_type": p.requirement_type,
                 "parameter_key": p.parameter_key, "comparator": p.comparator, "threshold_value": p.threshold_value,
-                "threshold_value_max": p.threshold_value_max, "unit": p.unit, "document_id": str(p.document_id),
+                "threshold_value_max": p.threshold_value_max, "unit": p.unit, "required_parameters": p.required_parameters,
+                "document_id": str(p.document_id),
                 "document_title": doc_title, "section_ref": p.section_ref, "page_number": p.page_number, "version": p.version,
             }
 
@@ -121,7 +124,9 @@ def results(db: Session, run: EvaluationRun) -> dict[str, Any]:
             "commentary": cost_meta.get("commentary"),
             "plans": [{
                 "plan_id": str(c.plan_id), "plan_name": plan_names.get(str(c.plan_id)), "capex": c.capex, "opex_annual": c.opex_annual,
-                "total_cost": c.total_cost, "cost_per_tonne": c.cost_per_tonne, "breakdown": c.breakdown,
+                "total_cost": c.total_cost, "cost_basis": meta_by_plan.get(str(c.plan_id), {}).get("cost_basis"),
+                "stated_total_cost": meta_by_plan.get(str(c.plan_id), {}).get("stated_total_cost"),
+                "computed_total_cost": meta_by_plan.get(str(c.plan_id), {}).get("computed_total_cost"), "cost_per_tonne": c.cost_per_tonne, "breakdown": c.breakdown,
                 "technical_metrics": c.technical_metrics, "complete": c.complete, "missing_items": c.missing_items, "rank": c.rank,
                 "notes": meta_by_plan.get(str(c.plan_id), {}).get("notes", []),
                 "opex_derived_from_components": meta_by_plan.get(str(c.plan_id), {}).get("opex_derived_from_components", False),
@@ -151,5 +156,7 @@ def results(db: Session, run: EvaluationRun) -> dict[str, Any]:
         "regulatory_context": {"conflicts": reg.get("conflicts", []), "excluded": reg.get("excluded", []),
                                "provision_count": len(reg.get("provisions", []))},
         "warnings": final.get("warnings", []),
-        "disclaimer": "Preliminary, evidence-based assessment. Not regulatory approval. Requires review by qualified professionals.",
+        "disclaimer": ("SYNTHETIC TEST: evaluated against a test knowledge base of invented rules — not a real regulatory "
+                       "determination. " if base.knowledge_base_is_test else "")
+                      + "Preliminary, evidence-based assessment. Not regulatory approval. Requires review by qualified professionals.",
     }

@@ -26,6 +26,7 @@ def provision_to_record(p: RegulatoryProvision, document_title: str) -> Provisio
         threshold_value=p.threshold_value,
         threshold_value_max=p.threshold_value_max,
         unit=p.unit,
+        required_parameters=p.required_parameters,
         applicability_text=p.applicability_text,
         applicability_condition=ApplicabilityCondition.model_validate(p.applicability_condition) if p.applicability_condition else None,
         document_id=str(p.document_id),

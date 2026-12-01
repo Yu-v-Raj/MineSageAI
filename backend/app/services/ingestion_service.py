@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import uuid
 from pathlib import Path
@@ -10,6 +11,7 @@ from sqlalchemy import delete, func, select
 
 from app.agents.regulatory_research import RegulatoryDocumentContext, RegulatoryResearchAgent
 from app.core.logging import get_logger
+from app.engines.evidence import normalize_text
 from app.database.models import (
     DocumentPage,
     ExtractionStatus,
@@ -94,6 +96,23 @@ def process_mining_plan(plan_id: uuid.UUID) -> None:
     _process("plan", plan_id)
 
 
+_RULE_ID = re.compile(r"[A-Z][A-Z0-9]*(?:[-_.][A-Z0-9]+)+")
+
+
+def _assign_codes(db, kb_id: uuid.UUID, sections: list[str | None]) -> list[str]:
+    """Keep the document's own rule identifiers (e.g. TEST-R03) when unique; otherwise number as REG-001, ..."""
+    taken = set(db.execute(select(RegulatoryProvision.requirement_code).where(RegulatoryProvision.knowledge_base_id == kb_id)).scalars())
+    out: list[str] = []
+    fallback = iter(_next_codes(db, kb_id, len(sections) + len(taken)))
+    for sec in sections:
+        code = (sec or "").strip()
+        if not (_RULE_ID.fullmatch(code) and len(code) <= 40 and code not in taken):
+            code = next(c for c in fallback if c not in taken)
+        taken.add(code)
+        out.append(code)
+    return out
+
+
 def _next_codes(db, kb_id: uuid.UUID, n: int) -> list[str]:
     existing = db.execute(select(RegulatoryProvision.requirement_code).where(RegulatoryProvision.knowledge_base_id == kb_id)).scalars().all()
     nums = [int(c.split("-")[-1]) for c in existing if c.split("-")[-1].isdigit()]
@@ -133,13 +152,18 @@ def extract_regulatory_provisions(document_id: uuid.UUID) -> None:
                                                      RegulatoryProvision.review_status == "pending",
                                                      RegulatoryProvision.source == "llm_extracted"))
         db.flush()
-        codes = _next_codes(db, kb_id, len(outcome.accepted))
-        for code, p in zip(codes, outcome.accepted):
+        # Skip provisions already reviewed (approved/rejected) from this document, so re-extraction doesn't duplicate them.
+        reviewed = {normalize_text(t) for t in db.execute(select(RegulatoryProvision.exact_text)
+                                                          .where(RegulatoryProvision.document_id == document_id)).scalars()}
+        fresh = [p for p in outcome.accepted if normalize_text(p.exact_text) not in reviewed]
+        codes = _assign_codes(db, kb_id, [p.section for p in fresh])
+        for code, p in zip(codes, fresh):
             db.add(RegulatoryProvision(
                 document_id=document_id, knowledge_base_id=kb_id, requirement_code=code, title=p.title[:300],
                 exact_text=p.exact_text, category=p.category, mandatory=p.mandatory, requirement_type=p.requirement_type,
                 parameter_key=p.parameter_key, comparator=p.comparator, threshold_value=p.threshold_value,
-                threshold_value_max=p.threshold_value_max, unit=p.unit, applicability_text=p.applicability_text,
+                threshold_value_max=p.threshold_value_max, unit=p.unit, required_parameters=p.required_parameters,
+                applicability_text=p.applicability_text,
                 applicability_condition=p.applicability_condition.model_dump() if p.applicability_condition else None,
                 section_ref=p.section, page_number=p.page, effective_date=doc.effective_date,
                 ambiguous=p.ambiguous, extraction_confidence=p.confidence, interpretation_notes=p.interpretation_notes,

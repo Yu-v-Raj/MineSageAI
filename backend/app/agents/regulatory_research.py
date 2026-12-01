@@ -110,8 +110,23 @@ class RegulatoryResearchAgent:
                 return False, "exact_text not found verbatim in the document (possible paraphrase or hallucination)"
             prov.page = found
         notes: list[str] = [prov.interpretation_notes] if prov.interpretation_notes else []
+        if prov.requirement_type == "completeness_check":
+            groups = [[k for k in g if get_parameter(k)] for g in (prov.required_parameters or [])]
+            dropped = sorted({k for g in (prov.required_parameters or []) for k in g if not get_parameter(k)})
+            groups = [g for g in groups if g]
+            if dropped:
+                notes.append(f"Unknown parameters dropped from completeness check: {', '.join(dropped)}.")
+                prov.ambiguous = True
+            if groups:
+                prov.required_parameters = groups
+                prov.parameter_key, prov.comparator, prov.threshold_value, prov.threshold_value_max = None, None, None, None
+            else:
+                notes.append("Converted to qualitative: completeness check without any catalogue parameters.")
+                prov.requirement_type, prov.required_parameters, prov.ambiguous = "qualitative", None, True
+        else:
+            prov.required_parameters = None
         param = get_parameter(prov.parameter_key)
-        if prov.requirement_type != "qualitative":
+        if prov.requirement_type not in ("qualitative", "completeness_check"):
             problem = None
             if param is None:
                 problem = f"parameter {prov.parameter_key!r} is not in the catalogue"

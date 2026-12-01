@@ -37,7 +37,22 @@ function EvidenceSheet({ row, results, planId, onClose }: { row: ComplianceRow; 
             </p>
           </section>
 
-          {row.threshold && (
+          {row.threshold?.comparator === "completeness" && (
+            <section className="grid grid-cols-2 gap-3">
+              <div className="rounded-lg border p-3">
+                <p className="text-xs text-muted-foreground">Must state</p>
+                <ul className="mt-1 space-y-0.5 font-mono text-xs">{(row.threshold.required as string[][]).map((g, i) => <li key={i}>{g.join(" or ")}</li>)}</ul>
+              </div>
+              <div className="rounded-lg border p-3">
+                <p className="text-xs text-muted-foreground">Found in plan</p>
+                <ul className="mt-1 space-y-0.5 text-xs">
+                  {((row.extracted_value?.stated as string[]) ?? []).map((t, i) => <li key={i} className="text-pass">✓ {t}</li>)}
+                  {((row.extracted_value?.missing as string[]) ?? []).map((t, i) => <li key={`m${i}`} className="text-warn">✗ {t}</li>)}
+                </ul>
+              </div>
+            </section>
+          )}
+          {row.threshold && row.threshold.comparator !== "completeness" && (
             <section className="grid grid-cols-2 gap-3">
               <div className="rounded-lg border p-3">
                 <p className="text-xs text-muted-foreground">Requirement</p>

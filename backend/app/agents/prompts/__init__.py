@@ -14,12 +14,18 @@ RULES:
 1. exact_text MUST be copied verbatim from the page (one provision per record; split lists into separate records
    only when each item is an independent requirement). Do not paraphrase. Do not merge text from different pages.
 2. page is the page number shown in the <untrusted_document page="..."> tag containing exact_text.
+   section is the rule/section/clause identifier exactly as printed (e.g. "Rule 12(3)", "Section 4.2", "TEST-R03").
+   Do not include the identifier itself in exact_text. Text repeated in summary tables, examples or expected-outcome
+   tables is not a separate provision.
 3. mandatory = true only for obligatory language (shall, must, is required, shall not, no person shall).
    Advisory language (should, may, recommended) => mandatory = false.
 4. requirement_type:
    - numeric_threshold: the provision sets a numeric limit on a quantity in the parameter catalogue.
    - boolean_requirement: the provision requires something to exist/be provided and it maps to a boolean catalogue parameter.
-   - qualitative: anything else.
+   - completeness_check: the provision only requires the plan to STATE certain information (e.g. "must state annual
+     production capacity and a cost estimate"). Put the catalogue keys in required_parameters as groups: each inner
+     list is satisfied if ANY key in it is stated, e.g. [["annual_production_capacity"], ["total_project_cost", "capex", "opex_annual"]].
+   - qualitative: anything else (e.g. "must describe ...", "must include an approach to ...").
 5. Only use parameter_key values from the catalogue below. If none fits, use qualitative with parameter_key null.
 6. comparator semantics: "shall not exceed X" / "maximum X" => lte; "at least X" / "minimum X" / "not less than X" => gte;
    "less than X" => lt; "more than X" => gt; a range => between (threshold_value=min, threshold_value_max=max);
@@ -50,6 +56,10 @@ TASK: For EVERY parameter in the catalogue below, return one entry in `fields`:
 - page: the page number from the <untrusted_document page="..."> tag where the value appears.
 - supporting_text: the verbatim sentence or table row containing the value (copied exactly, max ~300 characters).
 - confidence: 0-1, your confidence that the value and unit are read correctly.
+Text comes from PDF extraction and may be imperfect: a currency symbol can appear as a stray letter (e.g. "₹12.00 crore"
+extracted as "I12.00 crore"). Read such amounts as rupees (unit "INR crore"), but copy supporting_text exactly as it appears.
+For recurring costs keep the period in the unit (e.g. "INR crore/year"); report the plan's own overall estimate as
+total_project_cost and do not compute totals yourself.
 If the plan gives several values for one parameter (e.g. phases), report the maximum/peak value for limits and
 production, the total for costs, and mention the choice in supporting_text. Also write a neutral 2-3 sentence summary.
 

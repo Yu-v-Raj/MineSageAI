@@ -111,7 +111,7 @@ export const api = {
   // regulations
   parameters: () => request<T.Parameter[]>("/regulations/parameters"),
   knowledgeBases: () => request<T.KnowledgeBase[]>("/regulations/knowledge-bases"),
-  createKnowledgeBase: (body: { name: string; description: string; jurisdiction: string }) =>
+  createKnowledgeBase: (body: { name: string; description: string; jurisdiction: string; is_test: boolean }) =>
     request<T.KnowledgeBase>("/regulations/knowledge-bases", { method: "POST", body: json(body) }),
   regDocuments: (kbId: string) => request<T.RegulatoryDocument[]>(`/regulations/knowledge-bases/${kbId}/documents`),
   uploadRegDocument: (kbId: string, form: FormData, onProgress: (p: number) => void) =>

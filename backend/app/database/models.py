@@ -141,6 +141,8 @@ class KnowledgeBase(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     jurisdiction: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    # Synthetic/test knowledge bases are labelled as such on every result screen and report.
+    is_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     documents: Mapped[list[RegulatoryDocument]] = relationship(back_populates="knowledge_base", cascade="all, delete-orphan")
 
@@ -208,6 +210,8 @@ class RegulatoryProvision(TimestampMixin, Base):
     threshold_value: Mapped[float | None] = mapped_column(Float)
     threshold_value_max: Mapped[float | None] = mapped_column(Float)
     unit: Mapped[str | None] = mapped_column(String(40))
+    # completeness_check only: groups of parameter keys; every group needs at least one stated value.
+    required_parameters: Mapped[list[Any] | None] = mapped_column(JSONB)
     applicability_text: Mapped[str | None] = mapped_column(Text)
     applicability_condition: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     section_ref: Mapped[str | None] = mapped_column(String(120))
