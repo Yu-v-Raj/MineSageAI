@@ -111,7 +111,8 @@ class DocumentAnalysisAgent:
         # 3. Deterministic unit normalisation.
         try:
             if param.dimension == "currency":
-                f.normalized_value = units.to_currency(raw.value_number, raw.unit or "", prefs.currency, prefs.exchange_rates)
+                f.normalized_value = units.to_currency(raw.value_number, raw.unit or "", prefs.currency, prefs.exchange_rates,
+                                                       annual=key.endswith("_annual"))
                 f.normalized_unit = prefs.currency
             elif param.dimension in ("percent", "count") and not raw.unit:
                 f.normalized_value, f.normalized_unit = raw.value_number, units.CANONICAL[param.dimension]

@@ -8,10 +8,16 @@ from difflib import SequenceMatcher
 
 _WS = re.compile(r"\s+")
 _PUNCT = re.compile(r"[^\w%.₹$/]+", re.UNICODE)
+# Rupee amounts appear as "₹12", "Rs. 12", "INR 12", or — when a PDF font lacks the glyph — "I12.00". Unify them.
+_GARBLED_RUPEE = re.compile(r"(?<![A-Za-z0-9])I(?=\d)")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+_RUPEE_WORDS = re.compile(r"(?<![A-Za-z])(?:rs\.?|inr)\s*(?=\d)", re.IGNORECASE)
 
 
 def normalize_text(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text).lower()
+    text = unicodedata.normalize("NFKC", text)
+    text = _RUPEE_WORDS.sub("₹", _GARBLED_RUPEE.sub("₹", text)).lower()
+    text = re.sub(r"₹\s+", "₹", text)
     text = text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
     text = _PUNCT.sub(" ", text)
     return _WS.sub(" ", text).strip()
@@ -26,6 +32,10 @@ def verify_quote(quote: str | None, source_text: str | None, min_ratio: float = 
         return False
     q = normalize_text(quote)
     s = normalize_text(source_text)
+    # Fuzzy matching tolerates OCR/line-break noise in words, never in figures: every number must appear exactly.
+    source_numbers = set(_NUMBER.findall(s))
+    if any(n not in source_numbers for n in _NUMBER.findall(q)):
+        return False
     if len(q) < 8:
         return q in s.split() or f" {q} " in f" {s} "
     if q in s:
